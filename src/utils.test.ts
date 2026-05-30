@@ -4,7 +4,10 @@ import {
   extractSpreadsheetId,
   findIdealistaUrl,
   computePricePerMeter,
-  buildSheetRow,
+  clampText,
+  ensureHeaders,
+  buildSheetRowByHeaders,
+  SHEET_HEADERS,
 } from './utils.js';
 import { ApartmentData } from './types.js';
 
@@ -72,7 +75,53 @@ test('computePricePerMeter возвращает undefined при нехватк�
   assert.equal(computePricePerMeter(1000, 0), undefined);
 });
 
-test('buildSheetRow формирует строку из 11 колонок в правильном порядке', () => {
+test('clampText не трогает текст короче лимита', () => {
+  assert.equal(clampText('короткий', 50), 'короткий');
+  assert.equal(clampText('ровно', 5), 'ровно');
+});
+
+test('clampText обрезает по границе слова, не разрывая слово', () => {
+  const text = 'это довольно длинная фраза которую надо обрезать аккуратно';
+  const out = clampText(text, 20);
+  assert.ok(out.length <= 20);
+  // не должно заканчиваться обрезанным посередине словом
+  assert.ok(text.startsWith(out));
+  assert.ok(!/\S$/.test(text[out.length] ?? ' ') || text[out.length] === ' ');
+  assert.equal(out, 'это довольно длинная');
+});
+
+test('clampText жёстко рубит одно длинное слово без пробелов', () => {
+  const out = clampText('aaaaaaaaaaaaaaaaaaaaaaaaa', 10);
+  assert.equal(out, 'aaaaaaaaaa');
+});
+
+test('ensureHeaders возвращает полный канонический набор для пустой таблицы', () => {
+  const { headers, added } = ensureHeaders([]);
+  assert.deepEqual(headers, [...SHEET_HEADERS]);
+  assert.deepEqual(added, [...SHEET_HEADERS]);
+});
+
+test('ensureHeaders добавляет недостающие колонки в конец, сохраняя существующие', () => {
+  const existing = ['Дата добавления', 'Цена (€)', 'Моя колонка'];
+  const { headers, added } = ensureHeaders(existing);
+  // существующие сохранены в начале и в исходном порядке
+  assert.deepEqual(headers.slice(0, 3), existing);
+  // недостающие канонические добавлены в конец
+  assert.ok(headers.includes('Письмо (RU)'));
+  assert.ok(headers.includes('Письмо (ES)'));
+  assert.ok(headers.includes('На что обратить внимание'));
+  assert.ok(!added.includes('Дата добавления'));
+  assert.ok(!added.includes('Цена (€)'));
+  assert.ok(added.includes('Письмо (RU)'));
+});
+
+test('ensureHeaders ничего не добавляет, если все колонки на месте', () => {
+  const { headers, added } = ensureHeaders([...SHEET_HEADERS]);
+  assert.deepEqual(headers, [...SHEET_HEADERS]);
+  assert.deepEqual(added, []);
+});
+
+test('buildSheetRowByHeaders маппит поля по именам заголовков', () => {
   const apartment: ApartmentData = {
     url: 'https://www.idealista.com/inmueble/1/',
     title: 'Piso en Malasaña',
@@ -81,10 +130,12 @@ test('buildSheetRow формирует строку из 11 колонок в п
     rooms: 2,
     area: 75,
     floor: '3º exterior con ascensor',
-    draftedMessage: 'Hola, buenas tardes...',
+    draftedMessageRu: 'Здравствуйте...',
+    draftedMessageEs: 'Hola, buenas tardes...',
+    listingNotesRu: 'Уточнить про депозит',
     notes: 'рядом метро',
   };
-  const row = buildSheetRow(apartment, '2026-05-29');
+  const row = buildSheetRowByHeaders(apartment, [...SHEET_HEADERS], '2026-05-29');
   assert.deepEqual(row, [
     '2026-05-29',
     'Calle de Atocha, Madrid',
@@ -94,26 +145,17 @@ test('buildSheetRow формирует строку из 11 колонок в п
     19,
     '3º exterior con ascensor',
     'https://www.idealista.com/inmueble/1/',
+    'Здравствуйте...',
     'Hola, buenas tardes...',
+    'Уточнить про депозит',
     'Не связано',
     'рядом метро',
   ]);
 });
 
-test('buildSheetRow подставляет пустые строки для отсутствующих полей и title как адрес', () => {
+test('buildSheetRowByHeaders уважает порядок заголовков и пустые для неизвестных', () => {
   const apartment: ApartmentData = { title: 'Piso', price: 1000, area: 50 };
-  const row = buildSheetRow(apartment, '2026-05-29');
-  assert.deepEqual(row, [
-    '2026-05-29',
-    'Piso',
-    1000,
-    '',
-    50,
-    20,
-    '',
-    '',
-    '',
-    'Не связано',
-    '',
-  ]);
+  const headers = ['Цена (€)', 'Адрес / Район', 'Моя колонка', 'Площадь (м²)'];
+  const row = buildSheetRowByHeaders(apartment, headers, '2026-05-29');
+  assert.deepEqual(row, [1000, 'Piso', '', 50]);
 });

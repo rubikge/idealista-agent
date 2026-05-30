@@ -1,34 +1,64 @@
 import { MyConversation, MyConversationContext, UserProfile } from '../types.js';
-import { saveUserProfile } from '../services/firestore.js';
+import { getUserDoc, saveUserProfile } from '../services/firestore.js';
+import { summarizeProfile, transcribeProfileAudio } from '../services/llm.js';
+import { downloadTelegramFile, detectAudioFormat } from '../services/telegram.js';
 import { extractSpreadsheetId } from '../utils.js';
 import { config } from '../config.js';
 
-// Помощник для безопасного запроса текстового ответа с поддержкой команды /cancel
-async function askQuestion(
+const PROFILE_INTRO = `🏡 *Настройка профиля арендатора*
+
+Расскажите о себе одним сообщением — *текстом или голосом* 🎙. Эту информацию я использую, чтобы составлять вежливые убедительные письма арендодателям на испанском под каждую квартиру.
+
+Что полезно упомянуть:
+• кто будет проживать (сколько человек, кем приходитесь);
+• работа и тип контракта (особенно ценится *contrato indefinido*);
+• подтверждаемый доход;
+• домашние животные (или их отсутствие);
+• желаемая дата заселения и срок аренды;
+• всё остальное, что говорит в вашу пользу (некурящие, чистоплотные, готовы дать выписки и т.п.).
+
+_Отправьте всё это одним сообщением. Для отмены — /cancel._`;
+
+/** Запрашивает у пользователя ссылку на Google Таблицу (текстом, с /cancel). */
+async function askSpreadsheet(
   conversation: MyConversation,
-  ctx: MyConversationContext,
-  questionText: string
+  ctx: MyConversationContext
 ): Promise<string> {
-  await ctx.reply(questionText, { parse_mode: 'Markdown' });
-  
+  const serviceAccountEmail =
+    config.googleSheetsEmail || 'bot-sheets-writer@your-project.iam.gserviceaccount.com';
+  const prompt = `📊 *Привязка Google Таблицы*
+
+1. Создайте Google Таблицу на вашем Google Диске.
+2. Дайте права *Редактора (Editor)* техническому email-адресу:
+
+\`${serviceAccountEmail}\`
+
+3. Пришлите мне *ссылку* на эту таблицу.`;
+
+  await ctx.reply(prompt, { parse_mode: 'Markdown' });
+
   while (true) {
-    const { message } = await conversation.waitFor('message:text');
-    const text = message.text?.trim() || '';
+    const next = await conversation.waitFor('message:text');
+    const text = next.message.text?.trim() || '';
 
     if (text === '/cancel') {
-      await ctx.reply('❌ Настройка профиля отменена. Вы можете вернуться к ней в любое время с помощью команды /profile.');
+      await ctx.reply('❌ Настройка отменена. Вернуться к ней можно командой /profile.');
       throw new Error('CONVERSATION_CANCELLED');
     }
 
-    if (text) {
-      return text;
-    }
-    await ctx.reply('Пожалуйста, отправьте текстовый ответ. Для отмены отправьте /cancel.');
+    const id = extractSpreadsheetId(text);
+    if (id) return id;
+
+    await ctx.reply(
+      '❌ Не удалось распознать ссылку на Google Таблицу. Ссылка должна быть вида `https://docs.google.com/spreadsheets/d/.../edit`. Пришлите ещё раз или /cancel.',
+      { parse_mode: 'Markdown' }
+    );
   }
 }
 
 /**
- * Интерактивный пошаговый опросник для заполнения профиля
+ * Сценарий заполнения профиля: единый блок-вопрос, приём текста или голоса,
+ * суммаризация в два блока и сохранение БЕЗ подтверждения. Правки — через /profile.
  */
 export async function setupProfileConversation(
   conversation: MyConversation,
@@ -38,96 +68,74 @@ export async function setupProfileConversation(
     const chatId = ctx.chat?.id;
     if (!chatId) return;
 
-    await ctx.reply('🏡 **Настройка профиля арендатора для ИИ**\n\nЯ задам вам несколько вопросов о вашей ситуации. На основе этих ответов Gemini будет составлять вежливые, убедительные письма арендодателям на испанском языке под каждую квартиру.\n\n*Вы можете отменить процесс в любой момент, отправив команду /cancel.*');
+    const existingDoc = await conversation.external(() => getUserDoc(chatId));
 
-    const tenantsCount = await askQuestion(
-      conversation,
-      ctx,
-      '👥 **Шаг 1 из 8**: Сколько человек будет проживать в квартире? (например: "1 человек" или "пара (2 человека)")'
-    );
+    await ctx.reply(PROFILE_INTRO, { parse_mode: 'Markdown' });
 
-    const relationship = await askQuestion(
-      conversation,
-      ctx,
-      '💍 **Шаг 2 из 8**: Кем вы друг другу приходитесь? (например: "семейная пара", "один жилец", "друзья/коллеги")'
-    );
+    // Ждём текст или голос/аудио, повторяем при ошибке распознавания.
+    let profile: UserProfile | null = null;
+    while (!profile) {
+      const next = await conversation.waitFor([
+        'message:text',
+        'message:voice',
+        'message:audio',
+      ]);
+      const msg = next.message;
 
-    const employment = await askQuestion(
-      conversation,
-      ctx,
-      '💼 **Шаг 3 из 8**: Каков ваш рабочий статус и тип контракта? Это самый важный пункт в Испании! Укажите компанию, стаж или фразу вроде "бессрочный контракт (contrato indefinido) в крупной IT-компании"'
-    );
+      if (msg.text?.trim() === '/cancel') {
+        await ctx.reply('❌ Настройка профиля отменена. Вернуться к ней можно командой /profile.');
+        throw new Error('CONVERSATION_CANCELLED');
+      }
 
-    const income = await askQuestion(
-      conversation,
-      ctx,
-      '💰 **Шаг 4 из 8**: Каков ваш суммарный ежемесячный подтверждаемый доход? (например: "5000€ на двоих" или "3000€ чистыми после налогов")'
-    );
-
-    const pets = await askQuestion(
-      conversation,
-      ctx,
-      '🐶 **Шаг 5 из 8**: Есть ли у вас домашние животные? (например: "нет" или "одна маленькая воспитанная собака, тихая")'
-    );
-
-    const moveInDate = await askQuestion(
-      conversation,
-      ctx,
-      '📅 **Шаг 6 из 8**: Желаемая дата заселения и планируемый срок аренды? (например: "с 1 июля, на длительный срок от 1 года")'
-    );
-
-    const additionalInfo = await askQuestion(
-      conversation,
-      ctx,
-      '✍️ **Шаг 7 из 8**: Дополнительная информация о вас, которую стоит упомянуть арендодателю? (например: "не курим, чистоплотные, готовы предоставить испанскую банковскую историю / выписки")'
-    );
-
-    // Получение Google Sheets
-    const serviceAccountEmail = config.googleSheetsEmail || 'bot-sheets-writer@your-project.iam.gserviceaccount.com';
-    const spreadsheetPrompt = `📊 **Шаг 8 из 8: Интеграция с Google Sheets**\n\n1. Создайте Google Таблицу на вашем Google Диске.\n2. Предоставьте права **Редактора (Editor)** для следующего технического email-адреса:\n\n\`${serviceAccountEmail}\`\n\n3. Отправьте мне **ссылку** на вашу созданную Google Таблицу.`;
-    
-    let spreadsheetId = '';
-    while (true) {
-      const sheetUrl = await askQuestion(conversation, ctx, spreadsheetPrompt);
-      
-      // Извлекаем ID таблицы из присланной ссылки
-      const id = extractSpreadsheetId(sheetUrl);
-      if (id) {
-        spreadsheetId = id;
-        break;
-      } else {
-        await ctx.reply('❌ Не удалось распознать ссылку на Google Таблицу. Ссылка должна быть вида: `https://docs.google.com/spreadsheets/d/.../edit`\nПожалуйста, отправьте ссылку еще раз или отправьте /cancel.');
+      try {
+        if (msg.voice || msg.audio) {
+          await ctx.reply('🎙 Распознаю голосовое сообщение, секунду…');
+          const fileId = msg.voice ? msg.voice.file_id : msg.audio!.file_id;
+          const format = msg.voice ? 'ogg' : detectAudioFormat(msg.audio!);
+          profile = await conversation.external(async () => {
+            const buffer = await downloadTelegramFile(next.api, fileId);
+            return transcribeProfileAudio(buffer, format);
+          });
+        } else if (msg.text) {
+          await ctx.reply('⏳ Обрабатываю ваш ответ…');
+          const raw = msg.text.trim();
+          profile = await conversation.external(() => summarizeProfile(raw));
+        } else {
+          await ctx.reply('Пришлите информацию о себе текстом или голосовым сообщением. /cancel — отмена.');
+        }
+      } catch (err) {
+        console.error('Ошибка обработки ввода профиля:', err);
+        await ctx.reply('❌ Не удалось обработать сообщение. Попробуйте отправить ещё раз или /cancel.');
       }
     }
 
-    // Сохраняем профиль
-    const profile: UserProfile = {
-      tenantsCount,
-      relationship,
-      employment,
-      income,
-      pets,
-      moveInDate,
-      additionalInfo
-    };
-
+    // Сохраняем профиль сразу, без подтверждения.
     await conversation.external(async () => {
       await saveUserProfile(chatId, {
         chatId,
-        spreadsheetId,
         profile,
         session: { state: 'IDLE', pendingApartment: null },
-        updatedAt: new Date().toISOString()
+        updatedAt: new Date().toISOString(),
       });
     });
 
-    await ctx.reply('🎉 **Поздравляю! Ваш профиль успешно настроен!**\n\nТеперь вы можете отправлять мне ссылки на квартиры с idealista.com. Я буду распознавать их, составлять сопроводительное письмо и добавлять квартиры в вашу таблицу.\n\nПроверить ваш текущий профиль можно командой /profile.');
+    await ctx.reply(
+      `✅ Профиль сохранён.\n\n⭐ Важные факты:\n${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо:\n${profile.additionalInfo || '—'}\n\nОтредактировать профиль можно командой /profile.`
+    );
 
+    // Привязка Google Таблицы — отдельный шаг, только если её ещё нет.
+    if (!existingDoc?.spreadsheetId) {
+      const spreadsheetId = await askSpreadsheet(conversation, ctx);
+      await conversation.external(() => saveUserProfile(chatId, { chatId, spreadsheetId }));
+      await ctx.reply(
+        '🎉 Готово! Таблица привязана. Теперь присылайте ссылки на объявления idealista, скриншоты или текст — я распознаю квартиру, составлю письмо и сохраню её в таблицу.'
+      );
+    }
   } catch (error: any) {
     if (error.message === 'CONVERSATION_CANCELLED') {
       return;
     }
-    console.error('Ошибка в пошаговой настройке профиля:', error);
-    await ctx.reply('❌ Произошла ошибка при настройке профиля. Пожалуйста, попробуйте начать заново с помощью команды /profile.');
+    console.error('Ошибка в настройке профиля:', error);
+    await ctx.reply('❌ Произошла ошибка при настройке профиля. Попробуйте начать заново командой /profile.');
   }
 }

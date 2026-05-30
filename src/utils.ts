@@ -1,5 +1,27 @@
 import { ApartmentData } from './types.js';
 
+// Лимиты на длину полей профиля и письма (символы)
+export const IMPORTANT_FACTS_MAX = 200;
+export const ADDITIONAL_INFO_MAX = 500;
+export const MESSAGE_MAX = 300;
+
+/**
+ * Обрезает текст до `max` символов. Старается не разрывать слово посередине:
+ * если рубим внутри слова — откатывается к ближайшей предыдущей границе слова.
+ * Если слово одно и длиннее лимита — рубит жёстко.
+ */
+export function clampText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const hard = text.slice(0, max);
+  // Рубим посередине слова, если символ на границе и предыдущий — не пробелы.
+  const cutsWord = /\S/.test(text[max] ?? '') && /\S/.test(text[max - 1] ?? '');
+  if (cutsWord) {
+    const lastSpace = hard.search(/\s\S*$/);
+    if (lastSpace > 0) return hard.slice(0, lastSpace).trimEnd();
+  }
+  return hard.trimEnd();
+}
+
 /**
  * Извлекает ID Google Таблицы из ссылки (или из произвольного текста, содержащего ссылку).
  * ID таблицы в Google Sheets — это последовательность из 25+ символов после `/d/`.
@@ -32,12 +54,49 @@ export function computePricePerMeter(
   return Math.round(price / area);
 }
 
+// Канонический набор заголовков Google Таблицы (порядок — для новых таблиц).
+export const SHEET_HEADERS = [
+  'Дата добавления',
+  'Адрес / Район',
+  'Цена (€)',
+  'Комнаты',
+  'Площадь (м²)',
+  'Цена за м² (€/м²)',
+  'Этаж',
+  'Ссылка',
+  'Письмо (RU)',
+  'Письмо (ES)',
+  'На что обратить внимание',
+  'Статус связи',
+  'Комментарии',
+] as const;
+
 /**
- * Преобразует данные о квартире в строку Google Таблицы (11 колонок)
- * согласно структуре из плана. Чистая функция — дату передаём аргументом.
+ * Дополняет существующие заголовки таблицы недостающими каноническими колонками
+ * (добавляются в конец). Чистая функция — сетевые вызовы Sheets остаются снаружи.
  */
-export function buildSheetRow(
+export function ensureHeaders(existing: string[]): {
+  headers: string[];
+  added: string[];
+} {
+  const headers = [...existing];
+  const added: string[] = [];
+  for (const h of SHEET_HEADERS) {
+    if (!headers.includes(h)) {
+      headers.push(h);
+      added.push(h);
+    }
+  }
+  return { headers, added };
+}
+
+/**
+ * Сопоставляет поля квартиры значениям по имени заголовка. Неизвестные
+ * (пользовательские) колонки получают пустую строку.
+ */
+export function buildSheetRowByHeaders(
   apartment: ApartmentData,
+  headers: string[],
   dateStr: string
 ): (string | number)[] {
   const pricePerMeter =
@@ -45,17 +104,21 @@ export function buildSheetRow(
     apartment.pricePerMeter ??
     '';
 
-  return [
-    dateStr, // 1. Дата добавления
-    apartment.address || apartment.title || '', // 2. Адрес / Район
-    apartment.price ?? '', // 3. Цена
-    apartment.rooms ?? '', // 4. Комнаты
-    apartment.area ?? '', // 5. Площадь
-    pricePerMeter, // 6. Цена за м²
-    apartment.floor || '', // 7. Этаж
-    apartment.url || '', // 8. Ссылка
-    apartment.draftedMessage || '', // 9. Сопроводительное письмо
-    'Не связано', // 10. Статус связи (дефолт)
-    apartment.notes || '', // 11. Комментарии
-  ];
+  const byHeader: Record<string, string | number> = {
+    'Дата добавления': dateStr,
+    'Адрес / Район': apartment.address || apartment.title || '',
+    'Цена (€)': apartment.price ?? '',
+    'Комнаты': apartment.rooms ?? '',
+    'Площадь (м²)': apartment.area ?? '',
+    'Цена за м² (€/м²)': pricePerMeter,
+    'Этаж': apartment.floor || '',
+    'Ссылка': apartment.url || '',
+    'Письмо (RU)': apartment.draftedMessageRu || '',
+    'Письмо (ES)': apartment.draftedMessageEs || '',
+    'На что обратить внимание': apartment.listingNotesRu || '',
+    'Статус связи': 'Не связано',
+    'Комментарии': apartment.notes || '',
+  };
+
+  return headers.map((h) => byHeader[h] ?? '');
 }
