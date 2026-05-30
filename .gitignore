@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.local
+service-account.json
+*.log
+.project-id
+.sa-email
+deploy.log

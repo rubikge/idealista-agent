@@ -1,0 +1,9 @@
+.git/
+node_modules/
+dist/
+.env
+.env.local
+service-account.json
+*.log
+implementation-plan.md
+src/**/*.test.ts
