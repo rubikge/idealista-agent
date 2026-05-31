@@ -1,6 +1,7 @@
 import admin from 'firebase-admin';
 import { config } from '../config.js';
 import { ApartmentData, UserDoc, UserSession } from '../types.js';
+import { sanitizeForFirestore } from '../utils.js';
 
 if (admin.apps.length === 0) {
   if (config.googleCredentialsJson) {
@@ -36,8 +37,7 @@ export async function saveUserProfile(
   chatId: number,
   data: Partial<UserDoc>
 ): Promise<void> {
-  // Firestore не поддерживает значения undefined — очищаем их.
-  const clean = JSON.parse(JSON.stringify(data));
+  const clean = sanitizeForFirestore(data);
   await db.collection(USERS_COLLECTION).doc(String(chatId)).set(clean, { merge: true });
 }
 
@@ -74,8 +74,8 @@ export const conversationStorage = {
     return doc.exists ? (doc.data() as any) : undefined;
   },
   async write(key: string, state: any) {
-    const clean = JSON.parse(JSON.stringify(state));
-    await db.collection(CONVERSATIONS_COLLECTION).doc(key).set(clean);
+    const clean = sanitizeForFirestore(state);
+    await db.collection(CONVERSATIONS_COLLECTION).doc(key).set(clean as any);
   },
   async delete(key: string) {
     await db.collection(CONVERSATIONS_COLLECTION).doc(key).delete();

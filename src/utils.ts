@@ -6,6 +6,70 @@ export const ADDITIONAL_INFO_MAX = 500;
 export const MESSAGE_MAX = 300;
 
 /**
+ * Рекурсивно очищает произвольный объект, приводя его к виду, совместимому с Firestore.
+ *
+ * Проблема: Firestore не принимает значения `undefined`, `NaN`, `Infinity`,
+ * а также экземпляры классов (`Map`, `Set`, `Date`) внутри вложенных объектов —
+ * они вызывают ошибку «Property X contains an invalid nested entity».
+ *
+ * Правила преобразования:
+ *  - `undefined` → `null`
+ *  - `NaN` / `±Infinity` → `null`
+ *  - `Date` → ISO-строка (`toISOString()`)
+ *  - `Map` → plain object (ключи строковые, значения очищаются рекурсивно)
+ *  - `Set` → массив (элементы очищаются рекурсивно)
+ *  - массивы и plain-объекты — обрабатываются рекурсивно
+ *  - остальные примитивы (`string`, `boolean`, `number`, `null`) — без изменений
+ *
+ * Функция не мутирует входной объект.
+ */
+export function sanitizeForFirestore(value: unknown): unknown {
+  // undefined → null
+  if (value === undefined) return null;
+
+  // null — оставляем как есть
+  if (value === null) return null;
+
+  // Числа: NaN и Infinity несовместимы с Firestore
+  if (typeof value === 'number') {
+    if (!isFinite(value)) return null;
+    return value;
+  }
+
+  // Остальные примитивы (string, boolean)
+  if (typeof value !== 'object') return value;
+
+  // Date → ISO-строка
+  if (value instanceof Date) return value.toISOString();
+
+  // Map → plain object
+  if (value instanceof Map) {
+    const result: Record<string, unknown> = {};
+    for (const [k, v] of value) {
+      result[String(k)] = sanitizeForFirestore(v);
+    }
+    return result;
+  }
+
+  // Set → array
+  if (value instanceof Set) {
+    return Array.from(value).map(sanitizeForFirestore);
+  }
+
+  // Array — рекурсивно
+  if (Array.isArray(value)) {
+    return value.map(sanitizeForFirestore);
+  }
+
+  // Plain object — рекурсивно по ключам
+  const result: Record<string, unknown> = {};
+  for (const key of Object.keys(value as object)) {
+    result[key] = sanitizeForFirestore((value as Record<string, unknown>)[key]);
+  }
+  return result;
+}
+
+/**
  * Обрезает текст до `max` символов. Старается не разрывать слово посередине:
  * если рубим внутри слова — откатывается к ближайшей предыдущей границе слова.
  * Если слово одно и длиннее лимита — рубит жёстко.

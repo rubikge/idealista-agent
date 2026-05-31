@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractSpreadsheetId,
@@ -8,6 +8,7 @@ import {
   ensureHeaders,
   buildSheetRowByHeaders,
   SHEET_HEADERS,
+  sanitizeForFirestore,
 } from './utils.js';
 import { ApartmentData } from './types.js';
 
@@ -158,4 +159,99 @@ test('buildSheetRowByHeaders уважает порядок заголовков 
   const headers = ['Цена (€)', 'Адрес / Район', 'Моя колонка', 'Площадь (м²)'];
   const row = buildSheetRowByHeaders(apartment, headers, '2026-05-29');
   assert.deepEqual(row, [1000, 'Piso', '', 50]);
+});
+
+// ─── sanitizeForFirestore ────────────────────────────────────────────────────
+
+describe('sanitizeForFirestore', () => {
+  test('пропускает примитивы без изменений', () => {
+    assert.equal(sanitizeForFirestore(42), 42);
+    assert.equal(sanitizeForFirestore('hello'), 'hello');
+    assert.equal(sanitizeForFirestore(true), true);
+    assert.equal(sanitizeForFirestore(null), null);
+  });
+
+  test('заменяет undefined на null', () => {
+    assert.equal(sanitizeForFirestore(undefined), null);
+  });
+
+  test('заменяет NaN на null', () => {
+    assert.equal(sanitizeForFirestore(NaN), null);
+  });
+
+  test('заменяет Infinity на null', () => {
+    assert.equal(sanitizeForFirestore(Infinity), null);
+    assert.equal(sanitizeForFirestore(-Infinity), null);
+  });
+
+  test('конвертирует Date в ISO-строку', () => {
+    const d = new Date('2024-01-15T12:00:00.000Z');
+    assert.equal(sanitizeForFirestore(d), '2024-01-15T12:00:00.000Z');
+  });
+
+  test('конвертирует Map в plain object', () => {
+    const m = new Map([['a', 1], ['b', 2]]);
+    assert.deepEqual(sanitizeForFirestore(m), { a: 1, b: 2 });
+  });
+
+  test('конвертирует Set в массив', () => {
+    const s = new Set([1, 2, 3]);
+    assert.deepEqual(sanitizeForFirestore(s), [1, 2, 3]);
+  });
+
+  test('рекурсивно очищает вложенные объекты', () => {
+    const input = {
+      name: 'test',
+      nested: {
+        value: undefined,
+        num: NaN,
+        date: new Date('2024-01-01T00:00:00.000Z'),
+      },
+    };
+    const result = sanitizeForFirestore(input);
+    assert.deepEqual(result, {
+      name: 'test',
+      nested: {
+        value: null,
+        num: null,
+        date: '2024-01-01T00:00:00.000Z',
+      },
+    });
+  });
+
+  test('рекурсивно очищает массивы', () => {
+    const input = [undefined, 1, NaN, 'ok', null];
+    assert.deepEqual(sanitizeForFirestore(input), [null, 1, null, 'ok', null]);
+  });
+
+  test('корректно обрабатывает структуру состояния conversations-плагина', () => {
+    // Типичная структура, которую @grammyjs/conversations сохраняет в Firestore.
+    // Ошибка "Property state contains an invalid nested entity" возникает, когда
+    // внутри объекта есть undefined, NaN или не-plain объекты.
+    const conversationState = {
+      setupProfile: {
+        interrupts: [
+          { kind: 'wait', type: 'message:text', extra: undefined },
+        ],
+        args: [{ score: NaN, meta: null }],
+        cursor: 3,
+      },
+    };
+    const result = sanitizeForFirestore(conversationState) as any;
+    assert.equal(result.setupProfile.cursor, 3);
+    assert.equal(result.setupProfile.interrupts[0].kind, 'wait');
+    // undefined должен стать null
+    assert.equal(result.setupProfile.interrupts[0].extra, null);
+    // NaN должен стать null
+    assert.equal(result.setupProfile.args[0].score, null);
+    assert.equal(result.setupProfile.args[0].meta, null);
+  });
+
+  test('не мутирует исходный объект', () => {
+    const original = { a: undefined, b: { c: NaN } };
+    sanitizeForFirestore(original);
+    // original не изменён
+    assert.equal(original.a, undefined);
+    assert.ok(Number.isNaN((original.b as any).c));
+  });
 });
