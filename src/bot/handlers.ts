@@ -8,8 +8,9 @@ import {
 } from '../utils.js';
 import { fetchIdealistaPage } from '../services/scraper.js';
 import { extractApartmentData, generateApplicationMessage } from '../services/llm.js';
-import { appendApartmentToSheet } from '../services/sheets.js';
+import { appendApartmentToSheet, verifySpreadsheetAccess } from '../services/sheets.js';
 import { downloadTelegramFile } from '../services/telegram.js';
+import { config } from '../config.js';
 import {
   getUserDoc,
   saveUserProfile,
@@ -344,6 +345,25 @@ export function registerHandlers(bot: Bot<MyContext>): void {
            await ctx.reply('❌ Failed to recognize the Google Sheet link. Please send a link like `https://docs.google.com/spreadsheets/d/.../edit`.', { parse_mode: 'Markdown' });
            return;
         }
+        
+        await ctx.reply('⏳ Verifying connection and editing permissions for the spreadsheet...');
+        const verification = await verifySpreadsheetAccess(id);
+        if (!verification.success) {
+          const serviceAccountEmail = config.googleSheetsEmail || 'bot-sheets-writer@your-project.iam.gserviceaccount.com';
+          await ctx.reply(
+            `❌ *Spreadsheet verification failed.*\n\n` +
+            `I cannot read/write this spreadsheet. Please make sure that you:\n` +
+            `1. Created the spreadsheet on Google Drive.\n` +
+            `2. Added the technical email address as an *Editor*:\n` +
+            `\`${serviceAccountEmail}\`\n` +
+            `3. Enabled Editor permissions (not Viewer or Commenter).\n\n` +
+            `*Error Details:*\n\`${verification.error}\`\n\n` +
+            `Please correct the access permissions and send the link again.`,
+            { parse_mode: 'Markdown' }
+          );
+          return;
+        }
+        
         await saveUserProfile(chatId, { chatId, spreadsheetId: id });
         replyMsg = `✅ Spreadsheet updated.\n\n⭐ Important Facts: ${profile.importantFacts || '—'}\n\nℹ️ Add. Info: ${profile.additionalInfo || '—'}\n\n📊 Sheet: Linked`;
       }

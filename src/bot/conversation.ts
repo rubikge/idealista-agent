@@ -4,6 +4,7 @@ import { summarizeProfile, transcribeProfileAudio } from '../services/llm.js';
 import { downloadTelegramFile, detectAudioFormat } from '../services/telegram.js';
 import { extractSpreadsheetId } from '../utils.js';
 import { config } from '../config.js';
+import { verifySpreadsheetAccess } from '../services/sheets.js';
 
 const PROFILE_INTRO = `🏡 *Tenant Profile Setup*
 
@@ -50,7 +51,27 @@ async function askSpreadsheet(
     const id = extractSpreadsheetId(text);
     if (id) {
       console.log(`[askSpreadsheet] Successfully extracted spreadsheet ID: ${id}`);
-      return id;
+      await ctx.reply('⏳ Verifying connection and editing permissions for the spreadsheet...');
+      
+      const verification = await conversation.external(() => verifySpreadsheetAccess(id));
+      if (verification.success) {
+        console.log(`[askSpreadsheet] Verification succeeded for spreadsheet ID: ${id}`);
+        return id;
+      }
+      
+      console.warn(`[askSpreadsheet] Verification failed for spreadsheet ID ${id}: ${verification.error}`);
+      await ctx.reply(
+        `❌ *Spreadsheet verification failed.*\n\n` +
+        `I cannot read/write this spreadsheet. Please make sure that you:\n` +
+        `1. Created the spreadsheet on Google Drive.\n` +
+        `2. Added the technical email address as an *Editor*:\n` +
+        `\`${serviceAccountEmail}\`\n` +
+        `3. Enabled Editor permissions (not Viewer or Commenter).\n\n` +
+        `*Error Details:*\n\`${verification.error}\`\n\n` +
+        `Please correct the access permissions and send the link again (or type /cancel).`,
+        { parse_mode: 'Markdown' }
+      );
+      continue;
     }
 
     console.log('[askSpreadsheet] Link not recognized.');

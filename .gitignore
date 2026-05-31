@@ -7,3 +7,4 @@ service-account.json
 .project-id
 .sa-email
 deploy.log
+.claude/

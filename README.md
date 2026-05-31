@@ -84,14 +84,12 @@ npm test        # node --test across src/**/*.test.ts
 
 ## Deployment (Google Cloud Run)
 
-The coordinates of the deployed service are kept in Claude's private memory. The basic command for redeployment is:
-
 ```bash
 gcloud run deploy idealista-bot --source . \
   --region=europe-west1 \
   --service-account=<SA> \
   --no-cpu-throttling --min-instances=1 --timeout=300 \
-  --project=idealista-agent-093440
+  --project=<PROJECT_ID>
 ```
 
-Important flags (`--no-cpu-throttling`, `--min-instances=1`, `--timeout=300`) are mandatory: Scraping via Firecrawl takes ~60s and runs in the background, so the instance requires allocated CPU after responding to the Telegram webhook. Details are documented in `CLAUDE.md`.
+Important flags (`--no-cpu-throttling`, `--min-instances=1`, `--timeout=300`) are mandatory: scraping via Firecrawl takes ~60s and runs in the background, so the instance requires allocated CPU after responding to the Telegram webhook.
