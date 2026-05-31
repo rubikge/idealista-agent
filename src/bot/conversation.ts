@@ -5,66 +5,66 @@ import { downloadTelegramFile, detectAudioFormat } from '../services/telegram.js
 import { extractSpreadsheetId } from '../utils.js';
 import { config } from '../config.js';
 
-const PROFILE_INTRO = `🏡 *Настройка профиля арендатора*
+const PROFILE_INTRO = `🏡 *Tenant Profile Setup*
 
-Расскажите о себе одним сообщением — *текстом или голосом* 🎙. Эту информацию я использую, чтобы составлять вежливые убедительные письма арендодателям на испанском под каждую квартиру.
+Tell me about yourself in a single message — *via text or voice* 🎙. I will use this information to draft polite, convincing letters to landlords in Spanish for each apartment.
 
-Что полезно упомянуть:
-• кто будет проживать (сколько человек, кем приходитесь);
-• работа и тип контракта (особенно ценится *contrato indefinido*);
-• подтверждаемый доход;
-• домашние животные (или их отсутствие);
-• желаемая дата заселения и срок аренды;
-• всё остальное, что говорит в вашу пользу (некурящие, чистоплотные, готовы дать выписки и т.п.).
+What is useful to mention:
+• who will be living there (how many people, relationship);
+• job and contract type (especially valued: *contrato indefinido*);
+• verifiable income;
+• pets (or lack thereof);
+• desired move-in date and lease duration;
+• anything else in your favor (non-smoking, tidy, ready to provide bank statements, etc.).
 
-_Отправьте всё это одним сообщением. Для отмены — /cancel._`;
+_Send all of this in one message. To cancel — /cancel._`;
 
-/** Запрашивает у пользователя ссылку на Google Таблицу (текстом, с /cancel). */
+/** Prompts the user for a Google Sheet link (text, with /cancel option). */
 async function askSpreadsheet(
   conversation: MyConversation,
   ctx: MyConversationContext
 ): Promise<string> {
   const serviceAccountEmail =
     config.googleSheetsEmail || 'bot-sheets-writer@your-project.iam.gserviceaccount.com';
-  const prompt = `📊 *Привязка Google Таблицы*
+  const prompt = `📊 *Link Google Sheet*
 
-1. Создайте Google Таблицу на вашем Google Диске.
-2. Дайте права *Редактора (Editor)* техническому email-адресу:
+1. Create a Google Sheet on your Google Drive.
+2. Grant *Editor* permissions to the technical email address:
 
 \`${serviceAccountEmail}\`
 
-3. Пришлите мне *ссылку* на эту таблицу.`;
+3. Send me the *link* to this sheet.`;
 
   await ctx.reply(prompt, { parse_mode: 'Markdown' });
 
   while (true) {
     const next = await conversation.waitFor('message:text');
     const text = next.message.text?.trim() || '';
-    console.log(`[askSpreadsheet] Получено сообщение: ${text.substring(0, 50)}...`);
+    console.log(`[askSpreadsheet] Message received: ${text.substring(0, 50)}...`);
 
     if (text === '/cancel') {
-      await ctx.reply('❌ Настройка отменена. Вернуться к ней можно командой /profile.');
+      await ctx.reply('❌ Setup cancelled. You can return to it using the /profile command.');
       throw new Error('CONVERSATION_CANCELLED');
     }
 
     const id = extractSpreadsheetId(text);
     if (id) {
-      console.log(`[askSpreadsheet] Успешно извлечён ID таблицы: ${id}`);
+      console.log(`[askSpreadsheet] Successfully extracted spreadsheet ID: ${id}`);
       return id;
     }
 
-    console.log('[askSpreadsheet] Ссылка не распознана.');
+    console.log('[askSpreadsheet] Link not recognized.');
 
     await ctx.reply(
-      '❌ Не удалось распознать ссылку на Google Таблицу. Ссылка должна быть вида `https://docs.google.com/spreadsheets/d/.../edit`. Пришлите ещё раз или /cancel.',
+      '❌ Failed to recognize the Google Sheet link. The link must look like `https://docs.google.com/spreadsheets/d/.../edit`. Please send it again or type /cancel.',
       { parse_mode: 'Markdown' }
     );
   }
 }
 
 /**
- * Сценарий заполнения профиля: единый блок-вопрос, приём текста или голоса,
- * суммаризация в два блока и сохранение БЕЗ подтверждения. Правки — через /profile.
+ * Profile setup scenario: single question block, accepting text or voice,
+ * summarizing into two blocks, and saving WITHOUT confirmation. Edits are done via /profile.
  */
 export async function setupProfileConversation(
   conversation: MyConversation,
@@ -78,7 +78,7 @@ export async function setupProfileConversation(
 
     await ctx.reply(PROFILE_INTRO, { parse_mode: 'Markdown' });
 
-    // Ждём текст или голос/аудио, повторяем при ошибке распознавания.
+    // Wait for text or voice/audio input, retry upon recognition error.
     let profile: UserProfile | null = null;
     while (!profile) {
       const next = await conversation.waitFor([
@@ -89,13 +89,13 @@ export async function setupProfileConversation(
       const msg = next.message;
 
       if (msg.text?.trim() === '/cancel') {
-        await ctx.reply('❌ Настройка профиля отменена. Вернуться к ней можно командой /profile.');
+        await ctx.reply('❌ Profile setup cancelled. You can return to it using the /profile command.');
         throw new Error('CONVERSATION_CANCELLED');
       }
 
       try {
         if (msg.voice || msg.audio) {
-          await ctx.reply('🎙 Распознаю голосовое сообщение, секунду…');
+          await ctx.reply('🎙 Transcribing voice message, one second...');
           const fileId = msg.voice ? msg.voice.file_id : msg.audio!.file_id;
           const format = msg.voice ? 'ogg' : detectAudioFormat(msg.audio!);
           profile = await conversation.external(async () => {
@@ -103,19 +103,19 @@ export async function setupProfileConversation(
             return transcribeProfileAudio(buffer, format);
           });
         } else if (msg.text) {
-          await ctx.reply('⏳ Обрабатываю ваш ответ…');
+          await ctx.reply('⏳ Processing your response...');
           const raw = msg.text.trim();
           profile = await conversation.external(() => summarizeProfile(raw));
         } else {
-          await ctx.reply('Пришлите информацию о себе текстом или голосовым сообщением. /cancel — отмена.');
+          await ctx.reply('Please send information about yourself via text or voice message. Type /cancel to cancel.');
         }
       } catch (err) {
-        console.error('Ошибка обработки ввода профиля:', err);
-        await ctx.reply('❌ Не удалось обработать сообщение. Попробуйте отправить ещё раз или /cancel.');
+        console.error('Error processing profile input:', err);
+        await ctx.reply('❌ Failed to process the message. Please try sending it again or type /cancel.');
       }
     }
 
-    // Сохраняем профиль сразу, без подтверждения.
+    // Save profile immediately without confirmation.
     await conversation.external(async () => {
       await saveUserProfile(chatId, {
         chatId,
@@ -126,22 +126,22 @@ export async function setupProfileConversation(
     });
 
     await ctx.reply(
-      `✅ Профиль сохранён.\n\n⭐ Важные факты:\n${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо:\n${profile.additionalInfo || '—'}\n\nОтредактировать профиль можно командой /profile.`
+      `✅ Profile saved.\n\n⭐ Important Facts:\n${profile.importantFacts || '—'}\n\nℹ️ Additional Info:\n${profile.additionalInfo || '—'}\n\nKey edits can be done using the /profile command.`
     );
 
-    // Привязка Google Таблицы — отдельный шаг, только если её ещё нет.
+    // Link Google Sheet — separate step, only if it is not linked yet.
     if (!existingDoc?.spreadsheetId) {
       const spreadsheetId = await askSpreadsheet(conversation, ctx);
       await conversation.external(() => saveUserProfile(chatId, { chatId, spreadsheetId }));
       await ctx.reply(
-        '🎉 Готово! Таблица привязана. Теперь присылайте ссылки на объявления idealista, скриншоты или текст — я распознаю квартиру, составлю письмо и сохраню её в таблицу.'
+        '🎉 Done! Spreadsheet is linked. Now send me links to idealista listings, screenshots, or copied description text — I will recognize the apartment, draft the application letters, and save them to your spreadsheet.'
       );
     }
   } catch (error: any) {
     if (error.message === 'CONVERSATION_CANCELLED') {
       return;
     }
-    console.error('Ошибка в настройке профиля:', error);
-    await ctx.reply('❌ Произошла ошибка при настройке профиля. Попробуйте начать заново командой /profile.');
+    console.error('Error during profile setup:', error);
+    await ctx.reply('❌ An error occurred during profile setup. Please start over using the /profile command.');
   }
 }

@@ -7,13 +7,13 @@ import { setupProfileConversation } from './conversation.js';
 import { registerHandlers } from './handlers.js';
 
 /**
- * Создаёт и настраивает экземпляр Grammy бота со всеми плагинами и обработчиками.
- * Не запускает бота — запуск (long polling / webhook) выполняется в index.ts.
+ * Creates and configures a Grammy bot instance with all plugins and handlers.
+ * Does not start the bot — startup (long polling / webhook) is performed in index.ts.
  */
 export function createBot(): Bot<MyContext> {
   const bot = new Bot<MyContext>(config.telegramBotToken);
 
-  // Плагин session обязателен для работы conversations
+  // The session plugin is required for conversations to work
   bot.use(
     session({
       initial: () => ({}),
@@ -21,18 +21,18 @@ export function createBot(): Bot<MyContext> {
     })
   );
 
-  // Плагин conversations
+  // Conversations plugin
   bot.use(conversations());
 
-  // Регистрируем диалог настройки профиля под идентификатором 'setupProfile'
+  // Register the profile setup conversation under the identifier 'setupProfile'
   bot.use(createConversation(setupProfileConversation, 'setupProfile'));
 
-  // Команды, сообщения и колбэки
+  // Commands, messages, and callbacks
   registerHandlers(bot);
 
-  // Глобальный перехват ошибок, чтобы один сбой не ронял бота
+  // Global error interceptor to prevent a single failure from crashing the bot
   bot.catch((err) => {
-    console.error('Необработанная ошибка в боте:', err.error);
+    console.error('Unhandled error in bot:', err.error);
   });
 
   return bot;

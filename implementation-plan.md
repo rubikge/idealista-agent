@@ -1,174 +1,171 @@
-# Telegram-бот для поиска квартир на Idealista
+# Telegram Bot for Finding Apartments on Idealista
 
-Проектирование и реализация Telegram-бота, работающего в инфраструктуре Google Cloud. Бот автоматизирует сбор данных по квартирам с idealista.com, сохраняет их в структурированную Google Таблицу и генерирует персонализированные сопроводительные письма на испанском языке с помощью ИИ (Gemini).
+Design and implementation of a Telegram bot running in Google Cloud infrastructure. The bot automates apartment data gathering from idealista.com, saves them into a structured Google Sheet, and generates personalized cover letters in Spanish using AI (Gemini).
 
-## Стек технологий и инфраструктура
+## Tech Stack and Infrastructure
 
-- **Язык**: Node.js + TypeScript (современный, быстрый, строгая типизация)
-- **Фреймворк для бота**: `grammy` (высокопроизводительный, модульный, отличная поддержка TypeScript)
-- **Хостинг**: **Google Cloud Run** (вебхуки, автоматическое масштабирование до 0 при отсутствии запросов — делает хостинг практически бесплатным). Сборка осуществляется через **Google Cloud Buildpacks** (без использования Dockerfile).
-- **База данных**: **Cloud Firestore** (бессерверная NoSQL БД для хранения сессий пользователей, их арендных профилей и кэша объявлений)
-- **Интеграция с Google Sheets**: **Google Sheets API v4** через **Google Service Account** (сервисный аккаунт GCP)
-- **ИИ-составляющая**: **Gemini 3.5 Flash** (через официальный SDK `@google/genai`, модель `gemini-3.5-flash`) для:
-  1. Извлечения структурированных данных из текста/скриншота объявления.
-  2. Генерации персонализированных писем на испанском языке на основе профиля арендатора и параметров квартиры.
+- **Language**: Node.js + TypeScript (modern, fast, strict typing)
+- **Bot Framework**: `grammy` (high-performance, modular, excellent TypeScript support)
+- **Hosting**: **Google Cloud Run** (webhooks, auto-scaling to 0 when idle — makes hosting virtually free). Build is done via **Google Cloud Buildpacks** (without using a Dockerfile).
+- **Database**: **Cloud Firestore** (serverless NoSQL DB for storing user sessions, rental profiles, and listing cache)
+- **Google Sheets Integration**: **Google Sheets API v4** via a GCP **Google Service Account**
+- **AI Component**: **Gemini 3.5 Flash** (via the official OpenRouter API, model `google/gemini-3.5-flash`) for:
+  1. Extracting structured data from listing text/screenshots.
+  2. Generating personalized letters in Spanish based on the tenant profile and apartment features.
 
 ---
 
-## Архитектура системы и сценарии работы
+## System Architecture and Use Cases
 
-### 1. Сценарий: Первоначальная настройка профиля арендатора
-При первом запуске (`/start` или `/profile`) бот проводит интерактивный опрос и сохраняет данные в Firestore в профиль пользователя:
-1. Количество проживающих (один, пара, семья).
-2. Профессиональный статус (тип контракта: постоянный/indefinido, сфера работы, стаж).
-3. Суммарный доход (важно для проверки платежеспособности в Испании).
-4. Наличие домашних животных (тип, размер).
-5. Желаемая дата заселения и особые пожелания.
-6. Ссылка на Google Таблицу (пользователь делится правами редактора с выданным email сервисного аккаунта и присылает ссылку боту).
+### 1. Use Case: Initial Tenant Profile Setup
+Upon first startup (`/start` or `/profile`), the bot initiates an interactive survey and saves user profile data to Firestore:
+1. Number of tenants (single, couple, family).
+2. Professional status (contract type: permanent/indefinido, job area, tenure).
+3. Total income (crucial for solvency validation in Spain).
+4. Pets (type, size).
+5. Desired move-in date and special requests.
+6. Google Sheet link (the user grants Editor permissions to the provided service account email and sends the sheet link to the bot).
 
-### 2. Сценарий: Добавление квартиры (Гибридный парсинг)
+### 2. Use Case: Adding an Apartment (Hybrid Parsing)
 ```mermaid
 sequenceDiagram
-    actor User as Пользователь
-    participant Bot as Telegram Бот (Cloud Run)
+    actor User as User
+    participant Bot as Telegram Bot (Cloud Run)
     participant Scraper as Scraper Service
     participant Gemini as Gemini 3.5 Flash
     participant Sheets as Google Sheets API
 
-    User->>Bot: Отправляет ссылку на Idealista
-    Bot->>Scraper: Пытается скачать страницу
-    alt Успешно скачано
-        Scraper-->>Bot: HTML страницы
-        Bot->>Gemini: Распарсить HTML/текст
-    else Блокировка (403 / Captcha)
-        Scraper-->>Bot: Ошибка блокировки
-        Bot-->>User: "Запрос заблокирован Idealista. Пожалуйста, пришлите скриншот объявления или скопируйте его текст"
-        User->>Bot: Отправляет скриншот или скопированный текст
-        Bot->>Gemini: Распознать скриншот/текст (Multimodal)
+    User->>Bot: Sends Idealista link
+    Bot->>Scraper: Tries downloading the page
+    alt Successfully downloaded
+        Scraper-->>Bot: Page HTML
+        Bot->>Gemini: Parse HTML/text
+    else Blocked (403 / Captcha)
+        Scraper-->>Bot: Blocking error
+        Bot-->>User: "Request blocked by Idealista. Please send a screenshot of the listing or copy and paste its text"
+        User->>Bot: Sends screenshot or copied text
+        Bot->>Gemini: Recognize screenshot/text (Multimodal)
     end
-    Gemini-->>Bot: Структурированный JSON (Цена, площадь, адрес, и т.д.)
+    Gemini-->>Bot: Structured JSON (Price, area, address, etc.)
     
-    Bot->>Gemini: Сгенерировать письмо арендодателю на испанском<br/>(Профиль пользователя + Данные квартиры)
-    Gemini-->>Bot: Текст письма на испанском
+    Bot->>Gemini: Generate cover letter to the landlord in Spanish<br/>(User Profile + Apartment Data)
+    Gemini-->>Bot: Cover letter text in Spanish
     
-    Bot-->>User: Показывает распознанные данные квартиры и проект письма.<br/>Кнопки: [Добавить в таблицу] [Добавить комментарий] [Отмена]
+    Bot-->>User: Shows recognized apartment data and drafted letter.<br/>Buttons: [Add to sheet] [Add comment] [Cancel]
     
-    User->>Bot: Нажимает "Добавить в таблицу"
-    Bot->>Sheets: Добавить строку в Google Таблицу
-    Sheets-->>Bot: Успешно
-    Bot-->>User: "Квартира успешно добавлена в таблицу!"
+    User->>Bot: Clicks "Add to sheet"
+    Bot->>Sheets: Append row to Google Sheet
+    Sheets-->>Bot: Success
+    Bot-->>User: "Apartment successfully added to the sheet!"
 ```
 
 ---
 
-## Проектирование Базы Данных (Cloud Firestore)
+## Database Design (Cloud Firestore)
 
-Мы будем использовать две основные коллекции:
+We will use two main collections:
 
-### 1. Коллекция `users`
-Документ для каждого пользователя (ID документа = Telegram `chatId`):
+### 1. `users` Collection
+A document for each user (document ID = Telegram `chatId`):
 ```json
 {
   "chatId": 123456789,
   "createdAt": "2026-05-29T21:00:00.000Z",
   "spreadsheetId": "1aBcDeFgHiJkLmNoPqRsTuVwXyZ...",
   "profile": {
-    "tenantsCount": 2,
-    "relationship": "пара",
-    "employment": "IT-специалисты, бессрочные контракты (contrato indefinido)",
-    "income": "5000€/мес на двоих",
-    "pets": "нет",
-    "moveInDate": "как можно скорее / с июля",
-    "additionalInfo": "чистоплотные, не курим, есть испанские выписки из банка"
+    "importantFacts": "IT professionals, permanent contracts (contrato indefinido), total income 5000€/month, couple, no pets",
+    "additionalInfo": "clean, non-smokers, ready to provide Spanish bank statements, looking to move in as soon as possible"
   },
   "session": {
     "state": "IDLE",
-    "lastListing": null
+    "pendingApartment": null
   }
 }
 ```
 
-### 2. Коллекция `sessions` (для Grammy Session Storage)
-Используется для хранения временного состояния диалога (например, параметров квартиры во время подтверждения добавления).
+### 2. `conversations` Collection (for Grammy Session Storage)
+Used to store temporary dialog states (for webhook mode + scale-to-zero persistence).
 
 ---
 
-## Структура Google Таблицы
+## Google Sheet Structure
 
-Таблица создается пользователем, бот записывает данные в следующие колонки:
-1. **Дата добавления** (например, `2026-05-29`)
-2. **Адрес / Район** (например, `Calle de Atocha, Madrid`)
-3. **Цена (€)** (например, `1400`)
-4. **Комнаты** (например, `2`)
-5. **Площадь (м²)** (например, `75`)
-6. **Цена за м² (€/м²)** (вычисляемое поле или формула `=C2/E2`)
-7. **Этаж** (например, `3º exterior con ascensor`)
-8. **Ссылка на объявление** (гиперссылка на idealista)
-9. **Сопроводительное письмо** (сгенерированный ИИ текст на испанском для быстрого копирования)
-10. **Статус связи** (выпадающий список: `Не связано` / `Отправлено` / `Отказ` / `Просмотр` / `Снято`)
-11. **Заметки / Комментарии** (ваши личные примечания)
+The spreadsheet is created by the user, and the bot writes data into the following columns:
+1. **Date Added** (e.g., `05/29/2026`)
+2. **Address / Area** (e.g., `Calle de Atocha, Madrid`)
+3. **Price (€)** (e.g., `1400`)
+4. **Rooms** (e.g., `2`)
+5. **Area (m²)** (e.g., `75`)
+6. **Price per m² (€/m²)** (computed field, formula `=C2/E2` or calculated directly)
+7. **Floor** (e.g., `3º exterior con ascensor`)
+8. **Link** (hyperlink to idealista)
+9. **Letter (EN)** (AI-generated text in English for user reference)
+10. **Letter (ES)** (AI-generated text in Spanish for quick copying)
+11. **Peculiarities / What to check** (listing notes/questions to ask in English)
+12. **Contact Status** (dropdown: `Not Contacted` / `Sent` / `Rejected` / `Viewing Scheduled` / `Withdrawn`)
+13. **Comments** (personal remarks)
 
 ---
 
-## Предлагаемая структура проекта (Workspace)
+## Proposed Project Structure (Workspace)
 
 ```
 idealista-agent/
 ├── src/
-│   ├── index.ts                # Точка входа, Express-сервер для вебхуков Cloud Run
-│   ├── config.ts               # Конфигурация, чтение переменных окружения
+│   ├── index.ts                # Entry point, Express server for Cloud Run webhooks
+│   ├── config.ts               # Configuration, reading environment variables
 │   ├── bot/
-│   │   ├── bot.ts              # Инициализация Grammy бота
-│   │   ├── handlers.ts         # Обработчики команд (/start, /profile, /help)
-│   │   ├── conversation.ts     # Grammy conversations (опрос профиля, подтверждение квартиры)
-│   │   └── menu.ts             # Интерактивные меню и кнопки
+│   │   ├── bot.ts              # Grammy bot initialization
+│   │   ├── handlers.ts         # Command handlers (/start, /profile, /help)
+│   │   ├── conversation.ts     # Grammy conversations (profile survey, apartment confirmation)
+│   │   └── menu.ts             # Interactive menus and buttons
 │   ├── services/
-│   │   ├── firestore.ts        # Клиент Firestore, сохранение профиля и сессий
-│   │   ├── sheets.ts           # Интеграция с Google Sheets API (Service Account)
-│   │   ├── gemini.ts           # Сервис Gemini 3.5 Flash (экстракция данных и генерация писем)
-│   │   └── scraper.ts          # Модуль загрузки HTML-страниц Idealista
-│   └── types.ts                # Описание интерфейсов и типов
+│   │   ├── firestore.ts        # Firestore client, saving profiles and sessions
+│   │   ├── sheets.ts           # Google Sheets API integration (Service Account)
+│   │   ├── llm.ts              # OpenRouter service (data extraction and letter generation)
+│   │   └── scraper.ts          # Idealista HTML page downloader
+│   └── types.ts                # Domain types and interfaces
 ├── package.json
 └── tsconfig.json
 ```
 
 ---
 
-## План разработки и реализации
+## Development and Implementation Roadmap
 
-### Шаг 1: Подготовка окружения и скелет проекта
-1. Инициализация npm проекта и настройка TypeScript (без написания Dockerfile, так как сборка будет автоматической через Cloud Buildpacks).
-2. Подключение базовых библиотек (`grammy`, `@google/genai`, `googleapis`, `firebase-admin`, `express`).
-3. Создание структуры папок и базового Express-сервера для обработки входящих вебхуков.
+### Step 1: Environment Preparation and Project Skeleton
+1. Initialize npm project and configure TypeScript (no Dockerfile needed as build is done via Cloud Buildpacks).
+2. Set up basic dependencies (`grammy`, `googleapis`, `firebase-admin`, `express`).
+3. Set up directory structures and a basic Express server to handle incoming webhooks.
 
-### Шаг 2: Реализация ИИ-сервиса (Gemini)
-1. Написание промптов для Gemini 3.5 Flash по извлечению параметров квартиры из неструктурированного текста или скриншотов с использованием Structured Outputs (JSON Schema).
-2. Написание промптов для генерации персонализированных писем на испанском языке с учетом параметров жилья и профиля пользователя.
+### Step 2: Implementation of the AI Service (OpenRouter)
+1. Write prompts for data extraction from unstructured listing texts or screenshots using Structured Outputs (JSON Schema).
+2. Write prompts for cover letter generation in English and Spanish based on user profile and apartment parameters.
 
-### Шаг 3: Реализация интеграции с Google Sheets и Firestore
-1. Настройка подключения к Firestore для сохранения профилей и сессий.
-2. Настройка подключения к Google Sheets через JWT (сервисный аккаунт) и функции добавления строки в таблицу.
+### Step 3: Google Sheets and Firestore Integrations
+1. Configure Firestore connection to save profiles, sessions, and conversation states.
+2. Configure Google Sheets connection via JWT (service account) and row appending functions.
 
-### Шаг 4: Разработка логики Telegram-бота
-1. Создание интерактивного меню настройки профиля (`/profile`).
-2. Создание флоу обработки ссылок, скриншотов и текста.
-3. Добавление интерактивных кнопок подтверждения («Добавить в таблицу», «Изменить заметку»).
+### Step 4: Telegram Bot Logic
+1. Create the interactive profile setup menu (`/profile`).
+2. Create the flow for processing links, screenshots, and text.
+3. Add interactive confirmation buttons ("Add to sheet", "Add comment").
 
-### Шаг 5: Деплой в Google Cloud Run
-1. Автоматическая сборка контейнера с помощью Google Cloud Buildpacks (команда `gcloud run deploy` соберет проект прямо из исходников).
-2. Настройка Сервисного Аккаунта GCP, надежное сохранение секретов в Secret Manager (Telegram Token, Google credentials, Gemini API key).
-3. Деплой контейнера в Cloud Run и привязка Telegram Webhook к URL Cloud Run.
+### Step 5: Deployment to Google Cloud Run
+1. Automatically build the container using Google Cloud Buildpacks (`gcloud run deploy` compiles directly from sources).
+2. Set up the GCP Service Account and store secrets in Secret Manager (Telegram Token, Google credentials, OpenRouter key).
+3. Deploy the container to Cloud Run and point the Telegram Webhook to the Cloud Run URL.
 
 ---
 
-## План верификации
+## Verification Plan
 
-### Локальное тестирование
-1. **Тест ИИ-экстрактора**: Запуск скрипта тестирования Gemini с реальными скриншотами и текстами объявлений с Idealista для проверки качества распознавания.
-2. **Тест Google Sheets**: Запуск тестовой записи строки в реальную Google Таблицу через сервисный аккаунт.
-3. **Локальный запуск бота**: Запуск бота в режиме Long Polling для проверки всех диалоговых сценариев и кнопок.
+### Local Testing
+1. **AI Extractor Test**: Run the test suite on real idealista screenshot texts and copy-pastes to verify recognition quality.
+2. **Google Sheets Test**: Test actual row appending to a real Google Sheet via the service account.
+3. **Local Bot Startup**: Launch the bot in Long Polling mode to verify all conversation scenarios and buttons.
 
-### Облачное тестирование
-1. Проверка успешного деплоя в Google Cloud Run и прохождения логов через Cloud Logging.
-2. Проверка автоматического засыпания контейнера и быстрого «холодного старта» при получении вебхука от Telegram.
-3. Полный сквозной тест: отправка ссылки -> обработка блокировки -> отправка скриншота -> генерация письма -> добавление в таблицу.
+### Cloud Testing
+1. Check successful deployment to Google Cloud Run and verify log ingestion in Cloud Logging.
+2. Verify scale-to-zero behaviors and fast "cold starts" when receiving webhooks from Telegram.
+3. Complete end-to-end test: link submission -> fallback handling -> screenshot submission -> letters generation -> saving to sheet.

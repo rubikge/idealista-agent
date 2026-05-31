@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Локальный запуск бота (long polling) с автоматическим управлением webhook.
+# Local startup of the bot (long polling) with automatic webhook management.
 #
-# Что делает:
-#   1. Сбрасывает webhook прод-сервиса (drop_pending_updates) — иначе Telegram
-#      отдаёт апдейты вебхуку, а локальный long polling их не видит.
-#   2. Запускает `npm run dev` (tsx watch).
-#   3. При выходе (Ctrl+C) восстанавливает webhook на URL Cloud Run, чтобы
-#      прод снова начал получать апдейты — не нужно помнить об этом вручную.
+# What it does:
+#   1. Resets the production webhook (drop_pending_updates) — otherwise Telegram
+#      delivers updates to the webhook, and the local long polling doesn't see them.
+#   2. Starts `npm run dev` (tsx watch).
+#   3. Upon exit (Ctrl+C), restores the webhook to the Cloud Run URL so that
+#      production starts receiving updates again — no need to remember this manually.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,17 +15,17 @@ REGION="europe-west1"
 SERVICE="idealista-bot"
 
 if [[ ! -f .env ]]; then
-  echo "❌ Нет .env в корне проекта."; exit 1
+  echo "❌ No .env file found in the project root."; exit 1
 fi
 TOKEN="$(grep -E '^TELEGRAM_BOT_TOKEN=' .env | head -1 | cut -d= -f2- | tr -d '\r\n' | sed -E 's/^["'\'']//; s/["'\'']$//')"
 if [[ -z "${TOKEN}" ]]; then
-  echo "❌ TELEGRAM_BOT_TOKEN не найден в .env."; exit 1
+  echo "❌ TELEGRAM_BOT_TOKEN not found in .env."; exit 1
 fi
 API="https://api.telegram.org/bot${TOKEN}"
 
 restore_webhook() {
   echo
-  echo "↩️  Восстанавливаю webhook прод-сервиса…"
+  echo "↩️  Restoring production webhook..."
   local url
   url="$(gcloud run services describe "${SERVICE}" \
         --region="${REGION}" --project="${PROJECT}" \
@@ -34,19 +34,19 @@ restore_webhook() {
     if curl -fsS "${API}/setWebhook" \
          --data-urlencode "url=${url}/${TOKEN}" \
          -d "drop_pending_updates=true" >/dev/null; then
-      echo "✅ Webhook возвращён на ${url}/<token>"
+      echo "✅ Webhook restored to ${url}/<token>"
     else
-      echo "⚠️  Не удалось установить webhook. Запусти scripts/deploy.sh или setWebhook вручную."
+      echo "⚠️  Failed to set webhook. Run scripts/deploy.sh or setWebhook manually."
     fi
   else
-    echo "⚠️  Не удалось определить URL сервиса через gcloud. Верни webhook через scripts/deploy.sh."
+    echo "⚠️  Failed to determine service URL via gcloud. Restore webhook via scripts/deploy.sh."
   fi
 }
 trap restore_webhook EXIT
 trap 'exit 130' INT TERM
 
-echo "🧹 Сбрасываю webhook (drop_pending_updates) для локального long polling…"
-curl -fsS "${API}/deleteWebhook?drop_pending_updates=true" >/dev/null && echo "✅ Webhook сброшен"
+echo "🧹 Deleting webhook (drop_pending_updates) for local long polling..."
+curl -fsS "${API}/deleteWebhook?drop_pending_updates=true" >/dev/null && echo "✅ Webhook deleted"
 
-echo "🚀 Запуск long polling (Ctrl+C — остановка и возврат webhook)…"
+echo "🚀 Starting long polling (Ctrl+C — stop and restore webhook)..."
 npm run dev

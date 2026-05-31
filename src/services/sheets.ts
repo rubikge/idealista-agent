@@ -12,9 +12,9 @@ if (config.googleCredentialsJson) {
       credentials: creds,
       scopes: ['https://www.googleapis.com/auth/spreadsheets'],
     });
-    console.log('Google Sheets API инициализирован через GOOGLE_CREDENTIALS_JSON');
+    console.log('Google Sheets API successfully initialized via GOOGLE_CREDENTIALS_JSON');
   } catch (err) {
-    console.error('Ошибка парсинга GOOGLE_CREDENTIALS_JSON для Google Sheets, откат на ADC:', err);
+    console.error('Error parsing GOOGLE_CREDENTIALS_JSON for Google Sheets, falling back to ADC:', err);
     auth = new google.auth.GoogleAuth({
       scopes: ['https://www.googleapis.com/auth/spreadsheets'],
     });
@@ -23,12 +23,12 @@ if (config.googleCredentialsJson) {
   auth = new google.auth.GoogleAuth({
     scopes: ['https://www.googleapis.com/auth/spreadsheets'],
   });
-  console.log('Google Sheets API инициализирован через Application Default Credentials');
+  console.log('Google Sheets API successfully initialized via Application Default Credentials');
 }
 
 const sheets = google.sheets({ version: 'v4', auth });
 
-/** Переводит номер колонки (1-based) в букву(ы) A1-нотации. */
+/** Converts a column number (1-based) into standard A1-notation letters. */
 function colLetter(n: number): string {
   let s = '';
   while (n > 0) {
@@ -40,10 +40,10 @@ function colLetter(n: number): string {
 }
 
 /**
- * Гарантирует, что в первой строке таблицы присутствуют все нужные заголовки.
- * Читает фактическую строку заголовков, до-создаёт недостающие колонки в конец
- * (не теряя пользовательские колонки и существующие данные) и возвращает
- * актуальный список заголовков в порядке колонок листа.
+ * Ensures that all required headers are present in the first row of the sheet.
+ * Reads the actual headers row, appends missing columns to the end of the sheet
+ * (without losing custom columns or existing data), and returns the current
+ * list of headers in the order of the sheet's columns.
  */
 async function ensureSheetHeaders(spreadsheetId: string): Promise<string[]> {
   let existing: string[] = [];
@@ -54,13 +54,13 @@ async function ensureSheetHeaders(spreadsheetId: string): Promise<string[]> {
     });
     existing = (response.data.values?.[0] ?? []).map((v) => String(v));
   } catch (err) {
-    console.error('Не удалось прочитать строку заголовков, считаем таблицу пустой:', err);
+    console.error('Failed to read header row, assuming the sheet is empty:', err);
   }
 
   const { headers, added } = ensureHeaders(existing);
 
   if (added.length > 0) {
-    console.log('До-создаём недостающие колонки заголовков:', added.join(', '));
+    console.log('Appending missing header columns:', added.join(', '));
     const lastCol = colLetter(headers.length);
     await sheets.spreadsheets.values.update({
       spreadsheetId,
@@ -76,8 +76,8 @@ async function ensureSheetHeaders(spreadsheetId: string): Promise<string[]> {
 }
 
 /**
- * Добавляет информацию о квартире в Google Таблицу (header-aware: значения
- * раскладываются по колонкам согласно их заголовкам).
+ * Appends apartment information to Google Sheets (header-aware: values
+ * are mapped to columns according to their header names).
  */
 export async function appendApartmentToSheet(
   spreadsheetId: string,
@@ -85,7 +85,7 @@ export async function appendApartmentToSheet(
 ): Promise<string> {
   const headers = await ensureSheetHeaders(spreadsheetId);
 
-  const currentDate = new Date().toLocaleDateString('ru-RU', {
+  const currentDate = new Date().toLocaleDateString('en-US', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -98,17 +98,17 @@ export async function appendApartmentToSheet(
     const appendResponse = await sheets.spreadsheets.values.append({
       spreadsheetId,
       range: `A:${lastCol}`,
-      valueInputOption: 'USER_ENTERED', // USER_ENTERED позволяет ссылкам быть кликабельными
+      valueInputOption: 'USER_ENTERED', // USER_ENTERED allows links to be clickable
       requestBody: {
         values: [rowValue],
       },
     });
 
-    console.log('Квартира успешно добавлена в таблицу. Диапазон:', appendResponse.data.updates?.updatedRange);
+    console.log('Apartment successfully added to the sheet. Range:', appendResponse.data.updates?.updatedRange);
 
     return appendResponse.data.updates?.updatedRange || `A:${lastCol}`;
   } catch (err: any) {
-    console.error('Ошибка добавления строки в Google Sheets:', err);
-    throw new Error(`Не удалось добавить запись в Google Таблицу. Проверьте права доступа сервисного аккаунта. Детали: ${err.message}`);
+    console.error('Error adding row to Google Sheets:', err);
+    throw new Error(`Failed to add record to Google Sheet. Check service account access permissions. Details: ${err.message}`);
   }
 }

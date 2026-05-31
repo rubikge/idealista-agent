@@ -10,20 +10,20 @@ if (admin.apps.length === 0) {
       admin.initializeApp({
         credential: admin.credential.cert(credentials),
       });
-      console.log('Firebase Admin успешно инициализирован через GOOGLE_CREDENTIALS_JSON');
+      console.log('Firebase Admin successfully initialized via GOOGLE_CREDENTIALS_JSON');
     } catch (err) {
-      console.error('Ошибка парсинга GOOGLE_CREDENTIALS_JSON, откат на Application Default Credentials:', err);
+      console.error('Error parsing GOOGLE_CREDENTIALS_JSON, falling back to Application Default Credentials:', err);
       admin.initializeApp();
     }
   } else {
     admin.initializeApp();
-    console.log('Firebase Admin успешно инициализирован через Application Default Credentials');
+    console.log('Firebase Admin successfully initialized via Application Default Credentials');
   }
 }
 
 export const db = admin.firestore();
 
-// Вспомогательные функции для сохранения данных пользователей и сессий
+// Helper functions for saving user data and sessions
 const USERS_COLLECTION = 'users';
 const CONVERSATIONS_COLLECTION = 'conversations';
 
@@ -41,7 +41,7 @@ export async function saveUserProfile(
   await db.collection(USERS_COLLECTION).doc(String(chatId)).set(clean, { merge: true });
 }
 
-/** Сохраняет состояние диалога и/или квартиру, ожидающую подтверждения. */
+/** Saves conversation state and/or apartment awaiting confirmation. */
 export async function setUserSession(
   chatId: number,
   session: UserSession
@@ -49,7 +49,7 @@ export async function setUserSession(
   await saveUserProfile(chatId, { session });
 }
 
-/** Сохраняет квартиру в ожидании подтверждения и сбрасывает состояние в IDLE. */
+/** Saves apartment awaiting confirmation and resets state to IDLE. */
 export async function setPendingApartment(
   chatId: number,
   apartment: ApartmentData
@@ -57,16 +57,16 @@ export async function setPendingApartment(
   await setUserSession(chatId, { state: 'IDLE', pendingApartment: apartment });
 }
 
-/** Очищает ожидающую квартиру и возвращает состояние в IDLE. */
+/** Clears pending apartment and resets state to IDLE. */
 export async function clearPendingApartment(chatId: number): Promise<void> {
   await setUserSession(chatId, { state: 'IDLE', pendingApartment: null });
 }
 
 /**
- * Хранилище состояния для плагина @grammyjs/conversations.
- * Персистентность обязательна для webhook-режима на Cloud Run (scale-to-zero),
- * иначе многошаговый опрос профиля теряется между запросами.
- * Ключ — `ctx.chatId` (по умолчанию плагина).
+ * State storage for the @grammyjs/conversations plugin.
+ * Persistence is required for webhook mode on Cloud Run (scale-to-zero),
+ * otherwise the multi-step profile survey is lost between requests.
+ * Key is `ctx.chatId` (plugin default).
  */
 export const conversationStorage = {
   async read(key: string) {

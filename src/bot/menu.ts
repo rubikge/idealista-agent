@@ -1,13 +1,13 @@
 import { InlineKeyboard } from 'grammy';
 
-// Константы callback-данных для кнопок подтверждения квартиры
+// Callback data constants for apartment confirmation buttons
 export const CB = {
   ADD: 'apt:add',
   NOTE: 'apt:note',
   CANCEL: 'apt:cancel',
 } as const;
 
-// Константы callback-данных для управления профилем
+// Callback data constants for profile management
 export const PROFILE_CB = {
   EDIT_FACTS: 'profile:edit_facts',
   EDIT_INFO: 'profile:edit_info',
@@ -15,22 +15,22 @@ export const PROFILE_CB = {
   EDIT_SPREADSHEET: 'profile:edit_spreadsheet',
 } as const;
 
-/** Клавиатура под карточкой распознанной квартиры. */
+/** Keyboard under the recognized apartment card. */
 export function apartmentConfirmKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
-    .text('✅ Добавить в таблицу', CB.ADD)
+    .text('✅ Add to sheet', CB.ADD)
     .row()
-    .text('📝 Добавить комментарий', CB.NOTE)
-    .text('❌ Отмена', CB.CANCEL);
+    .text('📝 Add comment', CB.NOTE)
+    .text('❌ Cancel', CB.CANCEL);
 }
 
-/** Клавиатура управления профилем. */
+/** Profile management keyboard. */
 export function profileMenuKeyboard(): InlineKeyboard {
   return new InlineKeyboard()
-    .text('✏️ Важные факты', PROFILE_CB.EDIT_FACTS)
-    .text('✏️ Доп. инфо', PROFILE_CB.EDIT_INFO)
+    .text('✏️ Important Facts', PROFILE_CB.EDIT_FACTS)
+    .text('✏️ Add. Info', PROFILE_CB.EDIT_INFO)
     .row()
-    .text('📊 Изменить таблицу', PROFILE_CB.EDIT_SPREADSHEET)
+    .text('📊 Change sheet', PROFILE_CB.EDIT_SPREADSHEET)
     .row()
-    .text('🔄 Сгенерировать новый профиль', PROFILE_CB.REGEN);
+    .text('🔄 Regenerate profile', PROFILE_CB.REGEN);
 }

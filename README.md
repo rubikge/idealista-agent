@@ -1,90 +1,90 @@
 # Idealista Agent
 
-Telegram-бот, который помогает искать арендное жильё на [idealista.com](https://idealista.com): распознаёт объявления (ссылка / скриншот / скопированный текст), генерирует персонализированное сопроводительное письмо арендодателю на испанском языке и сохраняет квартиры в Google Таблицу пользователя.
+A Telegram bot that helps search for rental housing on [idealista.com](https://idealista.com): recognizes listings (via links, screenshots, or copied text), generates personalized cover letters to the landlord in Spanish, and saves apartments to the user's Google Sheet.
 
-Бот: [@st_1939_bot](https://t.me/st_1939_bot)
+Bot: [@st_1939_bot](https://t.me/st_1939_bot)
 
-## Возможности
+## Features
 
-- **Профиль арендатора** — интерактивный опрос (`/start`, `/profile`), результат хранится в Firestore.
-- **Распознавание объявлений** — три способа ввода:
-  - ссылка на idealista (страница скачивается через Firecrawl в обход защиты Imperva);
-  - скриншот объявления (vision-модель);
-  - скопированный текст объявления.
-- **Извлечение данных** — цена, площадь, комнаты, этаж, адрес/район, краткое саммари (через OpenRouter, JSON-schema).
-- **Генерация письма** — вежливое убедительное письмо на испанском под конкретную квартиру и профиль.
-- **Сохранение в Google Sheets** — после подтверждения квартира добавляется строкой в таблицу пользователя (можно приложить комментарий).
+- **Tenant Profile** — interactive survey (`/start`, `/profile`), with results stored in Firestore.
+- **Listing Recognition** — three input methods supported:
+  - Link to idealista (the page is downloaded via Firecrawl, bypassing Imperva protection);
+  - Screenshot of the listing (vision model);
+  - Copied text of the listing.
+- **Data Extraction** — extracts price, area, rooms, floor, address/area, and a brief summary (via OpenRouter, JSON-schema).
+- **Letter Generation** — drafts polite and convincing cover letters in Spanish, customized to the tenant's profile and flat features.
+- **Saving to Google Sheets** — once confirmed, the apartment is appended as a new row to the user's Google Sheet (comments/notes can be attached).
 
-## Стек
+## Tech Stack
 
-| Слой | Технология |
+| Layer | Technology |
 |------|-----------|
-| Язык / рантайм | Node.js + TypeScript (ESM, `module: NodeNext`) |
-| Бот | [grammY](https://grammy.dev) + `@grammyjs/conversations` |
+| Language / Runtime | Node.js + TypeScript (ESM, `module: NodeNext`) |
+| Telegram Bot | [grammY](https://grammy.dev) + `@grammyjs/conversations` |
 | HTTP (webhook) | Express |
-| База данных | Cloud Firestore (`firebase-admin`) |
-| Таблицы | Google Sheets API v4 (`googleapis`) |
-| LLM | OpenRouter (OpenAI-совместимый API), модель `google/gemini-3.5-flash` |
-| Скрапинг | [Firecrawl](https://firecrawl.dev) |
-| Хостинг | Google Cloud Run + Cloud Buildpacks (без Dockerfile) |
+| Database | Cloud Firestore (`firebase-admin`) |
+| Spreadsheet Integration | Google Sheets API v4 (`googleapis`) |
+| LLM | OpenRouter (OpenAI-compatible API), model `google/gemini-3.5-flash` |
+| Scraping | [Firecrawl](https://firecrawl.dev) |
+| Hosting | Google Cloud Run + Cloud Buildpacks (no Dockerfile required) |
 
-## Структура проекта
+## Project Structure
 
 ```
 src/
-  index.ts              # точка входа: webhook (Express) или long polling
-  config.ts             # чтение переменных окружения
-  types.ts              # доменные типы (UserProfile, ApartmentData, UserDoc, сессии)
-  utils.ts              # чистые функции (парсинг ссылок, buildSheetRow) + тесты
+  index.ts              # entry point: webhook (Express) or long polling
+  config.ts             # environment variable configuration
+  types.ts              # domain types (UserProfile, ApartmentData, UserDoc, sessions)
+  utils.ts              # pure utility functions (link parsing, buildSheetRow) + tests
   bot/
-    bot.ts              # сборка экземпляра grammY (плагины, conversations, handlers)
-    conversation.ts     # пошаговый опрос профиля
-    handlers.ts         # команды, сообщения, callback-кнопки, конвейер обработки объявления
-    menu.ts             # inline-клавиатуры и callback-константы
+    bot.ts              # grammY instance builder (plugins, conversations, handlers)
+    conversation.ts     # step-by-step profile setup survey
+    handlers.ts         # commands, messages, callback buttons, listing pipeline
+    menu.ts             # inline keyboards and callback constants
   services/
-    firestore.ts        # доступ к Firestore (профили, сессии, хранилище conversations)
-    sheets.ts           # запись в Google Таблицу
-    scraper.ts          # Firecrawl-скрапинг страниц idealista
-    llm.ts              # OpenRouter: извлечение данных + генерация письма
+    firestore.ts        # Firestore access (profiles, sessions, conversation storage)
+    sheets.ts           # Google Sheets integration
+    scraper.ts          # Firecrawl idealista page scraper
+    llm.ts              # OpenRouter: data extraction + letter generation
 ```
 
-## Локальный запуск
+## Local Development Setup
 
-1. Установить зависимости:
+1. Install dependencies:
    ```bash
    npm install
    ```
-2. Скопировать `.env.example` → `.env` и заполнить значения (см. ниже).
-3. Запустить в режиме разработки (long polling):
+2. Copy `.env.example` to `.env` and fill in the values (see below).
+3. Start in development mode (long polling):
    ```bash
    npm run dev
    ```
 
-### Переменные окружения
+### Environment Variables
 
-См. `.env.example`. Ключевые:
+See `.env.example`. Key variables:
 
-- `TELEGRAM_BOT_TOKEN` — токен бота.
-- `OPENROUTER_API_KEY` — ключ OpenRouter (LLM).
-- `FIRECRAWL_API_KEY` — ключ Firecrawl (скрапинг). Без него работает только ввод скриншотом/текстом.
-- `GOOGLE_APPLICATION_CREDENTIALS` (локально, путь к JSON) **или** `GOOGLE_CREDENTIALS_JSON` (строка с ключом, для Cloud Run/Secret Manager).
-- `GOOGLE_SERVICE_ACCOUNT_EMAIL` — email сервисного аккаунта, который показывается пользователю для выдачи прав редактора на таблицу.
-- `USE_WEBHOOK` / `WEBHOOK_URL` — в Cloud Run webhook включается автоматически (через `K_SERVICE`).
+- `TELEGRAM_BOT_TOKEN` — your Telegram bot token.
+- `OPENROUTER_API_KEY` — OpenRouter API key (for LLM).
+- `FIRECRAWL_API_KEY` — Firecrawl API key (for scraping). Without this, only screenshots and text inputs work.
+- `GOOGLE_APPLICATION_CREDENTIALS` (local, path to JSON) **or** `GOOGLE_CREDENTIALS_JSON` (JSON key string, for Cloud Run/Secret Manager).
+- `GOOGLE_SERVICE_ACCOUNT_EMAIL` — technical email address displayed to the user for granting Editor rights.
+- `USE_WEBHOOK` / `WEBHOOK_URL` — automatically enabled in Cloud Run (via the `K_SERVICE` environment variable).
 
-Локально без вебхука авторизация Google идёт через ADC или JSON-файл; в Cloud Run — через runtime service account.
+Locally, Google APIs authenticate via Application Default Credentials (ADC) or a JSON file. On Cloud Run, authentication is managed automatically via the runtime service account.
 
-## Скрипты
+## Scripts
 
 ```bash
 npm run build   # tsc -> dist/
 npm start       # node dist/index.js
 npm run dev     # tsx watch src/index.ts (long polling)
-npm test        # node --test по src/**/*.test.ts
+npm test        # node --test across src/**/*.test.ts
 ```
 
-## Деплой (Google Cloud Run)
+## Deployment (Google Cloud Run)
 
-Координаты развёрнутого сервиса — в личной памяти Claude. Базовая команда редеплоя:
+The coordinates of the deployed service are kept in Claude's private memory. The basic command for redeployment is:
 
 ```bash
 gcloud run deploy idealista-bot --source . \
@@ -94,4 +94,4 @@ gcloud run deploy idealista-bot --source . \
   --project=idealista-agent-093440
 ```
 
-Важные флаги (`--no-cpu-throttling`, `--min-instances=1`, `--timeout=300`) обязательны: скрапинг через Firecrawl занимает ~60с и вынесен в фон, поэтому инстансу нужен CPU после ответа на вебхук. Подробности — в `CLAUDE.md`.
+Important flags (`--no-cpu-throttling`, `--min-instances=1`, `--timeout=300`) are mandatory: Scraping via Firecrawl takes ~60s and runs in the background, so the instance requires allocated CPU after responding to the Telegram webhook. Details are documented in `CLAUDE.md`.

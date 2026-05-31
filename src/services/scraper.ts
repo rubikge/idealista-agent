@@ -2,7 +2,7 @@ import { config } from '../config.js';
 
 const FIRECRAWL_ENDPOINT = 'https://api.firecrawl.dev/v2/scrape';
 
-/** Форма ответа Firecrawl, которая нас интересует. */
+/** Structure of the Firecrawl response that we are interested in. */
 interface FirecrawlResponse {
   success?: boolean;
   data?: {
@@ -14,8 +14,8 @@ interface FirecrawlResponse {
 }
 
 /**
- * Чистая функция: вытаскивает полезный контент (markdown, иначе html) из ответа Firecrawl.
- * Возвращает null, если запрос неуспешен или контента нет.
+ * Pure function: extracts useful content (markdown, otherwise html) from the Firecrawl response.
+ * Returns null if the request is unsuccessful or there is no content.
  */
 export function parseFirecrawlResponse(json: FirecrawlResponse | null | undefined): string | null {
   if (!json || json.success !== true || !json.data) {
@@ -29,24 +29,24 @@ export function parseFirecrawlResponse(json: FirecrawlResponse | null | undefine
 }
 
 /**
- * Скачивает страницу объявления Idealista через Firecrawl (https://www.firecrawl.dev),
- * который обходит защиту Imperva/Incapsula и возвращает чистый markdown.
- * Возвращает markdown-контент страницы или null при ошибке/блокировке.
+ * Downloads the Idealista listing page via Firecrawl (https://www.firecrawl.dev),
+ * which bypasses Imperva/Incapsula protection and returns clean markdown.
+ * Returns the markdown content of the page or null upon error/blocking.
  */
 export async function fetchIdealistaPage(url: string): Promise<string | null> {
-  // Проверяем, что ссылка действительно ведет на idealista.com
+  // Verify that the link actually points to idealista.com
   if (!url.toLowerCase().includes('idealista.com')) {
-    console.log('Предоставленная ссылка не является ссылкой на Idealista:', url);
+    console.log('Provided link is not an Idealista link:', url);
     return null;
   }
 
   if (!config.firecrawlApiKey) {
-    console.warn('FIRECRAWL_API_KEY не задан — невозможно скачать страницу через Firecrawl.');
+    console.warn('FIRECRAWL_API_KEY is not set — unable to download the page via Firecrawl.');
     return null;
   }
 
   try {
-    console.log(`Скачивание страницы через Firecrawl: ${url}`);
+    console.log(`Downloading page via Firecrawl: ${url}`);
 
     const response = await fetch(FIRECRAWL_ENDPOINT, {
       method: 'POST',
@@ -59,13 +59,13 @@ export async function fetchIdealistaPage(url: string): Promise<string | null> {
         formats: ['markdown'],
         onlyMainContent: true,
       }),
-      // Скрапинг Idealista через stealth-прокси Firecrawl занимает ~60с — даём запас.
+      // Scraping Idealista via Firecrawl stealth proxies takes ~60s — giving a safety margin.
       signal: AbortSignal.timeout(120000),
     });
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
-      console.warn(`Firecrawl вернул HTTP ${response.status}: ${errText.slice(0, 300)}`);
+      console.warn(`Firecrawl returned HTTP ${response.status}: ${errText.slice(0, 300)}`);
       return null;
     }
 
@@ -73,14 +73,14 @@ export async function fetchIdealistaPage(url: string): Promise<string | null> {
     const content = parseFirecrawlResponse(json);
 
     if (!content) {
-      console.warn('Firecrawl не вернул контент страницы:', json?.error || 'пустой ответ');
+      console.warn('Firecrawl did not return page content:', json?.error || 'empty response');
       return null;
     }
 
-    console.log('Страница успешно скачана через Firecrawl.');
+    console.log('Page successfully downloaded via Firecrawl.');
     return content;
   } catch (err: any) {
-    console.warn(`Ошибка при скачивании страницы через Firecrawl: ${err.message}`);
+    console.warn(`Error downloading page via Firecrawl: ${err.message}`);
     return null;
   }
 }

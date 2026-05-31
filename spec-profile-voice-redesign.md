@@ -1,197 +1,197 @@
-# Спецификация: редизайн профиля, голосовой ввод и двуязычные письма
+# Specification: Profile Redesign, Voice Input, and Bilingual Letters
 
-Статус: черновик к согласованию · Дата: 2026-05-30
+Status: Draft for alignment · Date: 2026-05-30
 
-## 1. Цель
+## 1. Goal
 
-Изменить ввод и структуру профиля арендатора, добавить голосовой ввод профиля, переписать промпт генерации письма на двуязычный короткий формат и сохранять двуязычный ответ в Telegram и в Google Таблицу.
+Redesign the tenant profile input method and structure, introduce voice input for the profile, rewrite the letter generation prompt for a bilingual short format, and save the bilingual response in Telegram and the user's Google Sheet.
 
-Решения, зафиксированные с пользователем:
-- **Профиль = 2 поля**: `importantFacts` (важные факты, ≤200 симв.) и `additionalInfo` (доп. инфо, ≤500 симв.). Старые 7 полей удаляются из модели и из промптов.
-- **Голос принимается только на этапе профиля** (заполнение/редактирование), не в общем потоке обработки квартир.
-- **STT — через OpenRouter**, audio-вход в chat-completions, модель `google/gemini-3.5-flash` (тот же провайдер/ключ, что и сейчас).
-- **Запись в Sheets — по имени колонки** (заголовок в первой строке). Если нужной колонки нет — добавляем её в конец листа. Двуязычный ответ → две колонки: «Письмо (RU)» и «Письмо (ES)».
+Aligned design decisions:
+- **Profile = 2 fields**: `importantFacts` (key facts, ≤200 chars) and `additionalInfo` (add. context, ≤500 chars). The old 7 fields are removed from the data model and prompts.
+- **Voice input is accepted only during the profile step** (creation/editing), not in the general listing processing flow.
+- **STT via OpenRouter** using audio input in chat completions with the `google/gemini-3.5-flash` model (same provider/key as currently).
+- **Writing to Sheets is header-aware** (column name matching in the first row). If a column is missing, it is appended to the end of the sheet. The bilingual response goes into two columns: "Letter (EN)" and "Letter (ES)".
 
 ---
 
-## 2. Изменения модели данных
+## 2. Data Model Changes
 
 ### 2.1 `UserProfile` (`src/types.ts`)
 
-Было: `tenantsCount, relationship, employment, income, pets, moveInDate, additionalInfo`.
+Before: `tenantsCount, relationship, employment, income, pets, moveInDate, additionalInfo`.
 
-Станет:
+After:
 ```ts
 export interface UserProfile {
-  importantFacts?: string;   // ≤ 200 символов — ключевые факты для письма
-  additionalInfo?: string;   // ≤ 500 символов — доп. контекст, выбирается под квартиру
+  importantFacts?: string;   // ≤ 200 characters — key facts for the letter
+  additionalInfo?: string;   // ≤ 500 characters — additional context, selected for the apartment
 }
 ```
 
-`ApartmentData` дополняется двуязычным письмом и заметками по объявлению:
+`ApartmentData` is supplemented with bilingual letters and listing notes:
 ```ts
-draftedMessageRu?: string;   // письмо на русском (для пользователя)
-draftedMessageEs?: string;   // письмо на испанском (для отправки арендодателю)
-listingNotesRu?: string;     // заметки по объявлению на русском: особенности,
-                             // на что обратить внимание, какие вопросы задать
+draftedMessageEn?: string;   // letter in English (for the user)
+draftedMessageEs?: string;   // letter in Spanish (to send to the landlord)
+listingNotesEn?: string;     // notes about the listing in English: peculiarities,
+                             // what to check, questions to ask
 ```
-Поле `draftedMessage` (старое, испанский) удаляется; все обращения к нему обновляются.
+The old `draftedMessage` field (Spanish only) is removed; all references to it are updated.
 
-**Совместимость**: старые профили в Firestore (с 7 полями) при чтении считаются неполными — пользователю предлагается сгенерировать профиль заново (баннер в `/profile` и при первой квартире). Автомиграцию 7→2 полей не делаем (пользователь выбрал «Заменить на 2 поля»). Лимиты символов (200/500) обрезаются на этапе сохранения.
+**Compatibility**: Old profiles in Firestore (with 7 fields) are considered incomplete when read — users are prompted to regenerate the profile (a banner in `/profile` and upon the first listing). No automated migration 7→2 is performed (the user chose to "replace with 2 fields"). Character limits (200/500) are clamped at the saving stage.
 
-### 2.2 Лимиты как константы
-В `utils.ts` ввести `IMPORTANT_FACTS_MAX = 200`, `ADDITIONAL_INFO_MAX = 500`, `MESSAGE_MAX = 300` и чистую функцию `clampText(text, max)` (обрезка по границе, без разрыва слов где возможно) — покрыть тестами.
+### 2.2 Limits as Constants
+Introduce `IMPORTANT_FACTS_MAX = 200`, `ADDITIONAL_INFO_MAX = 500`, `MESSAGE_MAX = 300` in `utils.ts`, along with a pure function `clampText(text, max)` (cutting at word boundaries without breaking words where possible) — covered by tests.
 
 ---
 
-## 3. Поток заполнения профиля (`src/bot/conversation.ts`)
+## 3. Profile Setup Flow (`src/bot/conversation.ts`)
 
-Новый сценарий вместо 8 шагов:
+New setup scenario instead of 8 steps:
 
-1. **Единый блок-вопрос**: бот одним сообщением объясняет, какую информацию нужно дать (кто проживает, занятость/контракт, доход, питомцы, дата заселения, прочее) и просит прислать это **одним сообщением — текстом или голосом**.
-2. Пользователь отвечает текстом **или** голосовым сообщением (`message:voice` / `message:audio`).
-   - Если голос → `transcribeProfileAudio` (§5.1): один вызов `gpt-audio-mini` = распознавание + перевод на EN + суммаризация в 2 блока.
-   - Если текст → `summarizeProfile` (§5.2): перевод на EN + суммаризация в 2 блока.
-3. **Без подтверждения**: бот сразу сохраняет `profile` в Firestore, показывает получившиеся два блока (важные факты / доп. инфо) и сообщает, что отредактировать профиль можно командой `/profile`.
-4. Привязка Google Таблицы остаётся отдельным шагом (как сейчас, через ссылку), если `spreadsheetId` ещё не задан.
+1. **Single Question Block**: The bot explains in one message what details are useful to provide (who will reside, employment/contract, income, pets, move-in date, etc.) and asks the user to send all of it in **one message — via text or voice**.
+2. The user responds with text **or** a voice message (`message:voice` / `message:audio`).
+   - If voice → `transcribeProfileAudio` (§5.1): one call to the audio model = recognition + translation to EN + summarization into 2 blocks.
+   - If text → `summarizeProfile` (§5.2): translation to EN + summarization into 2 blocks.
+3. **No Confirmation**: The bot saves the `profile` to Firestore immediately, shows the resulting two blocks (important facts / additional info), and informs the user that key edits can be done via the `/profile` command.
+4. Google Sheet linking remains a separate step (via URL link), only if `spreadsheetId` is not set yet.
 
-`/cancel` работает на всех шагах (как сейчас). Кнопок подтверждения/переделки на этом этапе нет — правки делаются через `/profile`.
-
----
-
-## 4. Команда `/profile` (`src/bot/handlers.ts`)
-
-При наличии профиля показывать карточку:
-```
-📋 Ваш профиль
-⭐ Важные факты: <importantFacts>
-ℹ️ Доп. инфо: <additionalInfo>
-```
-и inline-клавиатуру с тремя действиями:
-- **✏️ Отредактировать важные факты** — запрос **простого текстового ввода** для `importantFacts`. Без голоса и без прогона через LLM: введённый текст обрезается до 200 символов (`clampText`) и сохраняется как есть.
-- **✏️ Отредактировать доп. инфо** — то же для `additionalInfo`, текст обрезается до 500 символов.
-- **🔄 Сгенерировать новый профиль** — запуск полного сценария §3 (с голосом/суммаризацией).
-
-Новые callback-константы в `menu.ts`: `PROFILE_EDIT_FACTS`, `PROFILE_EDIT_INFO`, `PROFILE_REGEN` + клавиатура `profileMenuKeyboard()`. Прямое редактирование одного поля реализуется через состояние сессии (по аналогии с `AWAITING_NOTE`): добавить состояния `AWAITING_FACTS` / `AWAITING_INFO`, при следующем текстовом сообщении сохранить значение в нужное поле профиля.
-
-Если профиля нет — как сейчас, запускаем сценарий настройки.
+`/cancel` works on all steps (as it does now). There are no confirmation/re-do buttons at this stage — adjustments are made via `/profile`.
 
 ---
 
-## 5. Пайплайн обработки голоса/текста профиля (`src/services/llm.ts`)
+## 4. `/profile` Command (`src/bot/handlers.ts`)
 
-Все вызовы — через существующий низкоуровневый `chatCompletion` (OpenRouter). Вводим **две модели-константы** в `llm.ts`:
-- `MODEL_NAME = 'google/gemini-3.5-flash'` — текстовые задачи (извлечение данных, суммаризация текста, генерация письма), как сейчас.
-- `AUDIO_MODEL = 'openai/gpt-audio-mini'` — обработка голоса (audio-input через chat completions).
+If a profile exists, show the card:
+```
+📋 Your Profile
+⭐ Important Facts: <importantFacts>
+ℹ️ Add. Info: <additionalInfo>
+```
+and an inline keyboard with three actions:
+- **✏️ Edit Important Facts** — prompts for **simple text input** for `importantFacts`. No voice, no LLM processing: the input is clamped to 200 characters (`clampText`) and saved as is.
+- **✏️ Edit Add. Info** — same for `additionalInfo`, clamped to 500 characters.
+- **🔄 Regenerate Profile** — starts the full survey in §3 (voice/summarization).
 
-Формат запроса аудио в OpenRouter (подтверждено по докам):
+New callback constants in `menu.ts`: `PROFILE_EDIT_FACTS`, `PROFILE_EDIT_INFO`, `PROFILE_REGEN` + keyboard `profileMenuKeyboard()`. Direct editing of a single field is implemented using session state (similar to `AWAITING_NOTE`): add states `AWAITING_FACTS` / `AWAITING_INFO`, and upon the next text message save the value to the correct profile field.
+
+If no profile exists, launch the setup conversation as usual.
+
+---
+
+## 5. Voice/Text Profile Processing Pipeline (`src/services/llm.ts`)
+
+All calls are routed through the existing low-level `chatCompletion` function (OpenRouter). We introduce **two model constants** in `llm.ts`:
+- `MODEL_NAME = 'google/gemini-3.5-flash'` — text tasks (data extraction, text summarization, letter generation), as it is now.
+- `AUDIO_MODEL = 'google/gemini-3.5-flash'` — voice processing (audio input via chat completions).
+
+Audio request structure in OpenRouter:
 ```jsonc
 content: [
-  { "type": "text", "text": "<инструкция>" },
+  { "type": "text", "text": "<instruction>" },
   { "type": "input_audio", "input_audio": { "data": "<base64>", "format": "ogg" } }
 ]
 ```
-Поддерживаемые форматы: `wav, mp3, aiff, aac, ogg, flac, m4a, pcm16, pcm24`. URL-ссылки на аудио не поддерживаются — только base64. `chatCompletion` нужно расширить параметром `model`, чтобы переключать модель на вызов.
+Supported formats: `wav, mp3, aiff, aac, ogg, flac, m4a, pcm16, pcm24`. Audio URLs are not supported — only base64. The `chatCompletion` function is extended with a `model` parameter to switch models on call.
 
-### 5.1 `transcribeProfileAudio(buffer, format): Promise<{ importantFacts; additionalInfo }>`
-**Один вызов** к `AUDIO_MODEL` совмещает распознавание + перевод + суммаризацию (gpt-audio-mini принимает аудио и отвечает текстом по инструкции):
-- `content`: `input_audio` (base64 голоса) + текстовая инструкция (на английском);
-- инструкция: «распознай речь, переведи на английский, верни JSON с двумя блоками» — та же логика, что в §5.2;
-- выход через JSON-schema `{ importantFacts (≤200), additionalInfo (≤500) }`.
-- `format` определяется по типу файла Telegram: голосовое (`voice`) → `'ogg'`; присланный аудио-файл (`audio`) → по mime/расширению (`mp3`/`m4a`/…).
+### 5.1 `transcribeProfileAudio(buffer, format): Promise<{ importantFacts, additionalInfo }>`
+**A single call** to `AUDIO_MODEL` combines transcription + translation + summarization (the audio model accepts audio and returns text as instructed):
+- `content`: `input_audio` (voice base64) + text instruction (in English);
+- instruction: "transcribe the audio, translate to English, return JSON with two blocks" — same logic as in §5.2;
+- output via JSON-schema `{ importantFacts (≤200), additionalInfo (≤500) }`.
+- `format` is determined by the Telegram file type: voice (`voice`) → `'ogg'`; uploaded audio file (`audio`) → by mime/extension (`mp3`/`m4a`/…).
 
-Скачивание файла Telegram — переиспользуем `downloadTelegramFile` из `handlers.ts` (при необходимости вынести в общий util).
+Downloading the Telegram file is handled by reusing the `downloadTelegramFile` function.
 
 ### 5.2 `summarizeProfile(rawText): Promise<{ importantFacts: string; additionalInfo: string }>`
-Путь для **текстового** ввода профиля. Один вызов к `MODEL_NAME`, **системный промпт на английском**, JSON-schema на выходе:
-- перевести входной текст на английский (если не на английском);
-- выделить **important facts** — самые весомые для испанского арендодателя (стабильная занятость/contrato indefinido, доход, состав жильцов, питомцы, дата заселения), ужать ≤200 символов;
-- **additional info** — остальной полезный контекст, ≤500 символов;
-- temperature низкая (~0.2).
+The path for **text** profile input. A single call to `MODEL_NAME`, **system prompt in English**, returning JSON-schema:
+- translate the input text to English (if not in English);
+- extract **important facts** — the most weight-carrying for a Spanish landlord (permanent employment/contrato indefinido, income, household composition, pets, move-in date), clamped to ≤200 characters;
+- **additional info** — other useful context, ≤500 characters;
+- low temperature (~0.2).
 
-> Голосовой и текстовый пути возвращают одинаковую структуру `{ importantFacts, additionalInfo }`, поэтому conversation-хендлер обрабатывает их единообразно. Профиль хранится на английском (удобно для последующего англоязычного промпта генерации письма). После сохранения показываем его пользователю как есть.
+> Both voice and text paths return the same `{ importantFacts, additionalInfo }` structure, making conversation handler processing uniform. The profile is stored in English (useful for the subsequent English letter generation prompt). Once saved, it is shown to the user.
 
-### 5.3 `generateApplicationMessage(profile, apartment): Promise<{ ru: string; es: string; notesRu: string }>` — переписать
-**Весь промпт на английском.** Правила:
-- **испанское** письмо (`es`) **не длиннее 300 символов**; на русское письмо (`ru`) лимит не накладывается (это перевод того же смысла для пользователя);
-- **обязательно** вставить важные факты из `importantFacts`;
-- выбрать и вставить что-то из `additionalInfo`, что релевантно конкретной квартире (по `descriptionSummary`/адресу/цене);
-- тон — вежливый, заинтересованный, естественный;
-- письмо отдаётся в двух языках: `ru` (по-русски, для пользователя) и `es` (по-испански, для арендодателя, одинаковый смысл);
-- **третье поле `notesRu`** (на русском) — заметки по объявлению для пользователя: особенности объявления, на что обратить внимание, какие вопросы можно задать арендодателю.
-- Выход через JSON-schema `{ ru: string, es: string, notesRu: string }`.
+### 5.3 `generateApplicationMessage(profile, apartment): Promise<{ en: string; es: string; notesEn: string }>` — rewritten
+**Entire prompt in English.** Rules:
+- **Spanish** letter (`es`) **must be at most 300 characters**; the English letter (`en`) has no length limit (it conveys the same meaning for the tenant).
+- **Must** incorporate important facts from `importantFacts`.
+- Select and weave in details from `additionalInfo` relevant to this specific apartment (based on its `descriptionSummary`/address/price). Do not dump everything — select what fits.
+- Tone — polite, interested, natural.
+- Letters are returned in two languages: `en` (in English, for the user) and `es` (in Spanish, for the landlord, matching meaning).
+- **Third field `notesEn`** (in English) — notes about the listing for the user: peculiarities, what to check, questions to ask the landlord.
+- Output strictly via JSON-schema `{ en: string, es: string, notesEn: string }`.
 
-`temperature` ~0.7. Возвращаемые значения кладём в `apartment.draftedMessageRu/Es` и `apartment.listingNotesRu`.
+`temperature` ~0.7. The returned values are mapped to `apartment.draftedMessageEn/Es` and `apartment.listingNotesEn`.
 
 ---
 
-## 6. Вывод в Telegram (`src/bot/handlers.ts`)
+## 6. Output in Telegram (`src/bot/handlers.ts`)
 
-После генерации показывать обе версии письма и заметки по объявлению:
+After generation, show both letter versions and the listing notes:
 ```
-✉️ Черновик письма
+✉️ Letter Drafts
 
-🇷🇺 <draftedMessageRu>
+🇬🇧 <draftedMessageEn>
 
 🇪🇸 <draftedMessageEs>
 
-🔎 На что обратить внимание:
-<listingNotesRu>
+🔎 Peculiarities / What to check:
+<listingNotesEn>
 ```
-с прежней клавиатурой подтверждения (добавить в таблицу / комментарий / отмена). Карточка квартиры — без изменений.
+along with the existing confirmation keyboard (add to sheet / add comment / cancel). The apartment card remains unchanged.
 
 ---
 
-## 7. Запись в Google Таблицу (`src/services/sheets.ts`, `src/utils.ts`)
+## 7. Writing to Google Sheets (`src/services/sheets.ts`, `src/utils.ts`)
 
-Переход с **позиционной** записи (`A:K`, фиксированный `buildSheetRow`) на **header-aware**:
+Transition from **positional** writing (`A:K`, fixed `buildSheetRow`) to **header-aware**:
 
-1. Прочитать строку заголовков (первая строка листа).
-2. Для каждого поля квартиры найти колонку по имени заголовка (полный набор — ниже).
-3. Если какого-то заголовка нет — **добавить новую колонку в конец** первой строки и писать туда.
-4. Сформировать строку значений по фактическому порядку колонок и сделать `append`.
+1. Read the header row (the first row of the sheet).
+2. For each apartment field, find the column by header name (full set below).
+3. If a header is missing, **append a new column to the end** of the first row and write there.
+4. Construct a row of values in the actual column order and perform `append`.
 
-Набор заголовков: `Дата добавления, Адрес / Район, Цена (€), Комнаты, Площадь (м²), Цена за м² (€/м²), Этаж, Ссылка, Письмо (RU), Письмо (ES), На что обратить внимание, Статус связи, Комментарии`.
+Set of headers: `Date Added, Address / Area, Price (€), Rooms, Area (m²), Price per m² (€/m²), Floor, Link, Letter (EN), Letter (ES), Peculiarities / What to check, Contact Status, Comments`.
 
-Старая колонка «Сопроводительное письмо» заменяется двумя: «Письмо (RU)» / «Письмо (ES)», плюс добавляется «На что обратить внимание» (`listingNotesRu`). На уже существующих пользовательских таблицах недостающие колонки до‑создаются автоматически (п.3), данные не теряются.
+The old "Cover Letter" column is replaced by two: "Letter (EN)" / "Letter (ES)", and "Peculiarities / What to check" (`listingNotesEn`) is added. In existing user spreadsheets, missing columns are appended automatically (step 3), ensuring no data is lost.
 
-Чистую логику маппинга «поля → строка по заголовкам» вынести в `utils.ts` (например `buildSheetRowByHeaders(apartment, headers, dateStr)` + `ensureHeaders(headers): {headers, added}`) и покрыть тестами. Сетевые вызовы Sheets остаются в `sheets.ts`.
-
----
-
-## 8. Открытые вопросы / риски
-
-1. **OGG/Opus в `gpt-audio-mini`.** Telegram voice — это OGG-контейнер с кодеком **Opus**. OpenRouter в списке форматов указывает `ogg` (как «OGG Vorbis»), но Opus явно не назван. Риск: модель может не принять opus-в-ogg. План: на этапе реализации сделать спайк — отправить реальное голосовое Telegram с `format:'ogg'` в `gpt-audio-mini`. Если не примет — fallback на отдельный endpoint `/api/v1/audio/transcriptions` (модель whisper-семейства, по докам надёжно жуёт ogg/webm) для STT, а перевод+суммаризацию оставить на текстовой модели. Транскодирование ffmpeg — крайний вариант (усложняет buildpack Cloud Run), пока не выбираем.
-
-Зафиксировано:
-- Лимит 300 символов — **только на испанское письмо** (`es`); на `ru` лимита нет.
-- Этап заполнения профиля — **без кнопок подтверждения**; правки только через `/profile`.
-- Редактирование отдельных полей в `/profile` — **простой текст без LLM**.
+The pure mapping logic "fields → row by headers" is extracted to `utils.ts` (e.g., `buildSheetRowByHeaders(apartment, headers, dateStr)` + `ensureHeaders(headers): {headers, added}`) and covered by tests. Sheets network calls remain in `sheets.ts`.
 
 ---
 
-## 9. Затронутые файлы
+## 8. Open Questions / Risks
 
-| Файл | Изменение |
+1. **OGG/Opus support in Gemini.** Telegram voice is an OGG container with the **Opus** codec. OpenRouter lists `ogg` (as "OGG Vorbis") but does not explicitly name Opus. Gemini natively accepts ogg/opus, allowing transcription + translation + summarization in a single step without ffmpeg.
+
+Decided:
+- The 300 character limit applies **only to the Spanish letter** (`es`); the English version (`en`) has no limit.
+- Profile setup stage — **without confirmation buttons**; edits only via `/profile`.
+- Editing individual fields in `/profile` — **simple text without LLM**.
+
+---
+
+## 9. Affected Files
+
+| File | Change |
 |------|-----------|
-| `src/types.ts` | новый `UserProfile` (2 поля), `ApartmentData` (ru/es письма + `listingNotesRu`), новые `ConversationState` (`AWAITING_FACTS`/`AWAITING_INFO`) |
-| `src/utils.ts` | `clampText`, лимиты-константы, `buildSheetRowByHeaders`/header-логика, удалить старый `buildSheetRow` |
-| `src/utils.test.ts` | тесты clamp + header-aware маппинга |
-| `src/services/llm.ts` | расширить `chatCompletion` параметром `model`; добавить `AUDIO_MODEL='openai/gpt-audio-mini'`; `transcribeProfileAudio` (audio-input), `summarizeProfile` (текст), переписать `generateApplicationMessage` (двуязычный + `notesRu`, JSON-schema), убрать старые поля профиля из промпта |
-| `src/services/sheets.ts` | header-aware `append`, до-создание колонок (вкл. «Письмо (RU/ES)», «На что обратить внимание») |
-| `src/bot/conversation.ts` | единый блок-вопрос + приём голоса + суммаризация, сохранение **без подтверждения** |
-| `src/bot/handlers.ts` | `/profile` с кнопками (редактирование полей простым текстом через `AWAITING_FACTS/INFO`), обработка `message:voice` на этапе профиля, вывод двуязычного письма + заметок, обновить `formatApartmentCard`/`requireProfile` |
-| `src/bot/menu.ts` | новые callback-константы и клавиатуры профиля |
-| `src/index.ts` | при необходимости — пункты меню без изменений |
+| `src/types.ts` | new `UserProfile` (2 fields), `ApartmentData` (en/es letters + `listingNotesEn`), new `ConversationState` (`AWAITING_FACTS`/`AWAITING_INFO`) |
+| `src/utils.ts` | `clampText`, limits constants, `buildSheetRowByHeaders` / header logic, remove old `buildSheetRow` |
+| `src/utils.test.ts` | tests for clamp and header-aware mapping |
+| `src/services/llm.ts` | extend `chatCompletion` with `model` parameter; add `AUDIO_MODEL`; `transcribeProfileAudio` (audio input), `summarizeProfile` (text), rewrite `generateApplicationMessage` (bilingual + `notesEn`, JSON-schema), remove old profile fields from prompt |
+| `src/services/sheets.ts` | header-aware `append`, auto-appending columns (incl. "Letter (EN/ES)", "Peculiarities / What to check") |
+| `src/bot/conversation.ts` | single question block + voice input + summarization, saving **without confirmation** |
+| `src/bot/handlers.ts` | `/profile` with buttons (editing fields as simple text via `AWAITING_FACTS/INFO`), process `message:voice` during profile setup, display bilingual letters + notes, update `formatApartmentCard`/`requireProfile` |
+| `src/bot/menu.ts` | new callback constants and profile keyboards |
+| `src/index.ts` | menu items |
 
 ---
 
-## 10. План реализации (TDD)
+## 10. Implementation Plan (TDD)
 
-1. **Типы + utils** (red→green): константы лимитов, `clampText`, `buildSheetRowByHeaders` + тесты.
-2. **Sheets**: header-aware запись поверх новой util-логики.
-3. **LLM**: расширить `chatCompletion` параметром `model`; `summarizeProfile` и двуязычный `generateApplicationMessage` (JSON-schema); юнит-тест на сборку промпта/парсинг при возможности.
-4. **Аудио-спайк**: отправить реальное голосовое Telegram (ogg/opus) в `gpt-audio-mini` (см. §8.1); затем `transcribeProfileAudio` (+ fallback на `/audio/transcriptions`, если opus не принят).
-5. **Conversation**: единый блок + голос + подтверждение.
-6. **Handlers/menu**: `/profile`-кнопки, вывод двуязычного письма, `message:voice`.
-7. Ручная проверка локально (long polling), затем редеплой на Cloud Run.
+1. **Types + Utils** (red→green): limit constants, `clampText`, `buildSheetRowByHeaders` + tests.
+2. **Sheets**: header-aware writing built on top of the new util logic.
+3. **LLM**: extend `chatCompletion` with a `model` parameter; `summarizeProfile` and bilingual `generateApplicationMessage` (JSON-schema).
+4. **Audio Verification**: verify Telegram voice (ogg/opus) in Gemini.
+5. **Conversation**: single block + voice + confirmation.
+6. **Handlers/Menu**: `/profile` buttons, bilingual letter outputs, `message:voice`.
+7. Manual verification locally (long polling), followed by redeployment to Cloud Run.

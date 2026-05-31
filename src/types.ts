@@ -1,9 +1,9 @@
-import { Context } from 'grammy';
+import { Context, SessionFlavor } from 'grammy';
 import { Conversation, ConversationFlavor } from '@grammyjs/conversations';
 
 export interface UserProfile {
-  importantFacts?: string; // ≤ 200 символов — ключевые факты для письма
-  additionalInfo?: string; // ≤ 500 символов — доп. контекст, выбирается под квартиру
+  importantFacts?: string; // ≤ 200 characters — key facts for the letter
+  additionalInfo?: string; // ≤ 500 characters — additional context, selected for the apartment
 }
 
 export interface ApartmentData {
@@ -16,13 +16,13 @@ export interface ApartmentData {
   pricePerMeter?: number;
   floor?: string;
   descriptionSummary?: string;
-  draftedMessageRu?: string; // письмо на русском (для пользователя)
-  draftedMessageEs?: string; // письмо на испанском (для отправки арендодателю)
-  listingNotesRu?: string; // заметки по объявлению на русском: особенности, на что обратить внимание, какие вопросы задать
+  draftedMessageEn?: string; // letter in English (for the user)
+  draftedMessageEs?: string; // letter in Spanish (to send to the landlord)
+  listingNotesEn?: string; // notes about the listing in English: peculiarities, what to pay attention to, what questions to ask
   notes?: string;
 }
 
-// Состояние диалога пользователя (хранится в Firestore вместе с профилем)
+// User conversation state (stored in Firestore along with the profile)
 export type ConversationState =
   | 'IDLE'
   | 'AWAITING_NOTE'
@@ -32,11 +32,11 @@ export type ConversationState =
 
 export interface UserSession {
   state: ConversationState;
-  // Квартира, ожидающая подтверждения добавления в таблицу
+  // Apartment awaiting confirmation of addition to the sheet
   pendingApartment?: ApartmentData | null;
 }
 
-// Полный документ пользователя в коллекции `users`
+// Full user document in the `users` collection
 export interface UserDoc {
   chatId: number;
   createdAt?: string;
@@ -46,11 +46,14 @@ export interface UserDoc {
   session?: UserSession;
 }
 
-// Внешний контекст (middleware-дерево бота): добавляем управление conversations.
-export type MyContext = ConversationFlavor<Context>;
+// External context (bot middleware tree): adds conversations management.
+export interface SessionData {
+  conversation?: any;
+}
+export type MyContext = Context & SessionFlavor<SessionData> & ConversationFlavor<Context>;
 
-// Внутренний контекст, доступный внутри conversation. Дополнительные плагины
-// (сессии и т.п.) внутри диалога не используются — состояние храним в Firestore.
+// Internal context available within the conversation. Additional plugins
+// (sessions, etc.) are not used inside the conversation — the state is stored in Firestore.
 export type MyConversationContext = Context;
 
 export type MyConversation = Conversation<MyContext, MyConversationContext>;

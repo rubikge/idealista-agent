@@ -26,33 +26,33 @@ import {
 
 const PROFILE_CONVERSATION = 'setupProfile';
 
-/** Форматирует карточку с распознанными данными квартиры. */
+/** Formats a card with recognized apartment data. */
 function formatApartmentCard(apt: ApartmentData): string {
-  const lines = ['🏠 *Распознанные данные квартиры:*', ''];
-  if (apt.title) lines.push(`*Объявление:* ${apt.title}`);
-  if (apt.address) lines.push(`*Адрес / район:* ${apt.address}`);
-  if (apt.price) lines.push(`*Цена:* ${apt.price} €/мес`);
-  if (apt.rooms) lines.push(`*Комнаты:* ${apt.rooms}`);
-  if (apt.area) lines.push(`*Площадь:* ${apt.area} м²`);
-  if (apt.pricePerMeter) lines.push(`*Цена за м²:* ${apt.pricePerMeter} €/м²`);
-  if (apt.floor) lines.push(`*Этаж:* ${apt.floor}`);
+  const lines = ['🏠 *Recognized Apartment Data:*', ''];
+  if (apt.title) lines.push(`*Listing:* ${apt.title}`);
+  if (apt.address) lines.push(`*Address / Area:* ${apt.address}`);
+  if (apt.price) lines.push(`*Price:* ${apt.price} €/month`);
+  if (apt.rooms) lines.push(`*Rooms:* ${apt.rooms}`);
+  if (apt.area) lines.push(`*Area:* ${apt.area} m²`);
+  if (apt.pricePerMeter) lines.push(`*Price per m²:* ${apt.pricePerMeter} €/m²`);
+  if (apt.floor) lines.push(`*Floor:* ${apt.floor}`);
   if (apt.descriptionSummary) lines.push('', `_${apt.descriptionSummary}_`);
-  if (apt.notes) lines.push('', `📝 *Комментарий:* ${apt.notes}`);
+  if (apt.notes) lines.push('', `📝 *Comment:* ${apt.notes}`);
   return lines.join('\n');
 }
 
-/** Собирает блок с двуязычным письмом и заметками по объявлению. */
+/** Formats a block with bilingual letter drafts and listing notes. */
 function formatDraftMessage(apt: ApartmentData): string {
-  const lines = ['✉️ Черновик письма', ''];
-  if (apt.draftedMessageRu) lines.push(`🇷🇺 ${apt.draftedMessageRu}`, '');
+  const lines = ['✉️ Letter Drafts', ''];
+  if (apt.draftedMessageEn) lines.push(`🇬🇧 ${apt.draftedMessageEn}`, '');
   if (apt.draftedMessageEs) lines.push(`🇪🇸 ${apt.draftedMessageEs}`, '');
-  if (apt.listingNotesRu) lines.push('🔎 На что обратить внимание:', apt.listingNotesRu);
+  if (apt.listingNotesEn) lines.push('🔎 Peculiarities / What to check:', apt.listingNotesEn);
   return lines.join('\n').trim();
 }
 
 /**
- * Проверяет, что профиль настроен в новом формате (есть важные факты) и привязана
- * таблица. Старые профили (7 полей, без importantFacts) считаются неполными.
+ * Checks that the profile is configured in the new format (contains important facts) and
+ * a sheet is linked. Old profiles (7 fields, no importantFacts) are considered incomplete.
  */
 function requireProfile(userDoc: UserDoc | null): userDoc is UserDoc {
   return !!(
@@ -64,21 +64,21 @@ function requireProfile(userDoc: UserDoc | null): userDoc is UserDoc {
 }
 
 /**
- * Запускает долгую операцию в фоне, не блокируя ответ на вебхук Telegram.
- * Скрапинг Idealista через Firecrawl занимает ~минуту — если ждать его прямо
- * в обработчике, вебхук отвалится по таймауту и Telegram будет бесконечно
- * ретраить один и тот же апдейт. Поэтому отвечаем Telegram сразу, а работу
- * доделываем отдельно (требует CPU-always-allocated на Cloud Run).
+ * Runs a long operation in the background without blocking the Telegram webhook response.
+ * Idealista scraping via Firecrawl takes ~1 minute — if we wait for it synchronously inside
+ * the handler, the webhook will timeout and Telegram will infinitely retry the same update.
+ * Therefore, we respond to Telegram immediately and finish the work separately (requires
+ * CPU-always-allocated on Cloud Run).
  */
 function runInBackground(label: string, fn: () => Promise<void>): void {
   fn().catch((err) => {
-    console.error(`Фоновая задача «${label}» завершилась с ошибкой:`, err);
+    console.error(`Background task "${label}" failed:`, err);
   });
 }
 
 /**
- * Общий конвейер обработки объявления: извлечение данных -> генерация письма ->
- * сохранение в ожидание подтверждения -> показ карточки с кнопками.
+ * General listing processing pipeline: extract data -> generate letters ->
+ * save to pending confirmation state -> show card with inline buttons.
  */
 async function processListing(
   ctx: MyContext,
@@ -87,22 +87,22 @@ async function processListing(
   input: { text?: string; imageBuffer?: Buffer; mimeType?: string; url?: string },
   existingNotes?: string
 ): Promise<void> {
-  const status = await ctx.reply('🔎 Распознаю объявление и составляю письмо, это может занять до минуты…');
+  const status = await ctx.reply('🔎 Recognizing listing and drafting application letters, this may take up to a minute...');
 
   try {
-    // Если на вход дана только ссылка — сперва скачиваем страницу через Firecrawl.
+    // If the input is only a link, we first download the page content via Firecrawl.
     let listingInput = input;
     if (input.url && !input.text && !input.imageBuffer) {
       const pageContent = await fetchIdealistaPage(input.url);
       if (!pageContent) {
         await ctx.api.deleteMessage(chatId, status.message_id).catch(() => {});
         await ctx.reply(
-          '⚠️ Не удалось загрузить страницу объявления.\n\nПожалуйста, пришлите *скриншот* объявления или *скопируйте и пришлите текст* объявления — я распознаю их.',
+          '⚠️ Failed to load the listing page.\n\nPlease send a *screenshot* of the listing or *copy and send the text* of the listing — I will recognize them.',
           { parse_mode: 'Markdown' }
         );
         return;
       }
-      // Firecrawl возвращает чистый markdown; обрезаем под лимиты Gemini.
+      // Firecrawl returns clean markdown; slice to fit Gemini limits.
       listingInput = { text: pageContent.slice(0, 100_000), url: input.url };
     }
 
@@ -110,14 +110,14 @@ async function processListing(
     if (input.url) apartment.url = input.url;
     if (existingNotes) apartment.notes = existingNotes;
 
-    const { ru, es, notesRu } = await generateApplicationMessage(userDoc.profile!, apartment);
-    apartment.draftedMessageRu = ru;
+    const { en, es, notesEn } = await generateApplicationMessage(userDoc.profile!, apartment);
+    apartment.draftedMessageEn = en;
     apartment.draftedMessageEs = es;
-    apartment.listingNotesRu = notesRu;
+    apartment.listingNotesEn = notesEn;
 
     await setPendingApartment(chatId, apartment);
 
-    // Удаляем статусное сообщение
+    // Delete status message
     await ctx.api.deleteMessage(chatId, status.message_id).catch(() => {});
 
     await ctx.reply(formatApartmentCard(apartment), { parse_mode: 'Markdown' });
@@ -125,15 +125,15 @@ async function processListing(
       reply_markup: apartmentConfirmKeyboard(),
     });
   } catch (err: any) {
-    console.error('Ошибка обработки объявления:', err);
+    console.error('Error processing listing:', err);
     await ctx.api.deleteMessage(chatId, status.message_id).catch(() => {});
     await ctx.reply(
-      '❌ Не удалось распознать объявление. Попробуйте прислать более чёткий скриншот или скопированный текст объявления.'
+      '❌ Failed to recognize the listing. Try sending a clearer screenshot or the copied text of the listing.'
     );
   }
 }
 
-/** Регистрирует все обработчики команд, сообщений и колбэков. */
+/** Registers all handlers for commands, messages, and callbacks. */
 export function registerHandlers(bot: Bot<MyContext>): void {
   // /start
   bot.command('start', async (ctx) => {
@@ -141,34 +141,34 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     const userDoc = await getUserDoc(chatId);
     if (requireProfile(userDoc)) {
       await ctx.reply(
-        '👋 С возвращением! Пришлите мне ссылку на объявление с idealista, скриншот или скопированный текст — я распознаю квартиру, составлю письмо на испанском и добавлю её в вашу таблицу.\n\n/profile — изменить профиль\n/help — помощь'
+        '👋 Welcome back! Send me a link to an idealista listing, a screenshot, or copied text — I will recognize the apartment, draft a Spanish application letter, and add it to your spreadsheet.\n\n/profile — Manage Profile\n/help — Get Help'
       );
       return;
     }
     await ctx.reply(
-      '👋 Привет! Я помогу вести поиск квартиры на idealista: распознаю объявления, составлю сопроводительные письма на испанском и сохраню всё в Google Таблицу.\n\nДля начала давайте настроим ваш профиль арендатора.'
+      '👋 Hello! I will help you with searching for apartments on idealista: I can recognize listings, draft application letters in Spanish, and save everything into a Google Sheet.\n\nTo start, let\'s set up your tenant profile.'
     );
     await ctx.conversation.enter(PROFILE_CONVERSATION);
   });
 
-  // /profile — карточка профиля с кнопками, либо запуск настройки
+  // /profile — profile card with buttons, or launches the setup conversation
   bot.command('profile', async (ctx) => {
     const userDoc = await getUserDoc(ctx.chat.id);
     const profile = userDoc?.profile;
 
-    // Новый формат профиля — показываем карточку с кнопками управления.
+    // New profile format — show card with control buttons.
     if (profile && profile.importantFacts) {
       await ctx.reply(
-        `📋 Ваш профиль\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`,
+        `📋 Your Profile\n\n⭐ Important Facts: ${profile.importantFacts || '—'}\n\nℹ️ Add. Info: ${profile.additionalInfo || '—'}\n\n📊 Sheet: ${userDoc.spreadsheetId ? 'Linked' : 'Not linked'}`,
         { reply_markup: profileMenuKeyboard() }
       );
       return;
     }
 
-    // Старый формат (без importantFacts) — предлагаем сгенерировать заново.
+    // Old format (without importantFacts) — suggest regenerating it.
     if (profile) {
       await ctx.reply(
-        '⚠️ Ваш профиль создан в старом формате. Давайте сгенерируем его заново под новый формат.'
+        '⚠️ Your profile is created in an old format. Let\'s regenerate it in the new format.'
       );
     }
     await ctx.conversation.enter(PROFILE_CONVERSATION);
@@ -177,17 +177,17 @@ export function registerHandlers(bot: Bot<MyContext>): void {
   // /help
   bot.command('help', async (ctx) => {
     await ctx.reply(
-      '🤖 *Как пользоваться ботом:*\n\n' +
-        '1. /profile — настройте профиль арендатора (текстом или голосом) и привяжите Google Таблицу.\n' +
-        '2. Пришлите *ссылку* на объявление idealista, *скриншот* или *скопированный текст*.\n' +
-        '3. Я распознаю данные и составлю письмо арендодателю (по-русски и по-испански).\n' +
-        '4. Нажмите «Добавить в таблицу», чтобы сохранить квартиру.\n\n' +
-        'Команды: /start, /profile, /help, /cancel (отмена опроса).',
+      '🤖 *How to use the bot:*\n\n' +
+        '1. /profile — set up your tenant profile (text or voice) and link your Google Sheet.\n' +
+        '2. Send a *link* to an idealista listing, a *screenshot*, or *copied text*.\n' +
+        '3. I will recognize the data and draft letters to the landlord (in English and Spanish).\n' +
+        '4. Click "Add to sheet" to save the apartment.\n\n' +
+        'Commands: /start, /profile, /help, /cancel (cancel ongoing prompt).',
       { parse_mode: 'Markdown' }
     );
   });
 
-  // Колбэк: добавить квартиру в таблицу
+  // Callback: add apartment to sheet
   bot.callbackQuery(CB.ADD, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
@@ -195,26 +195,26 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     const userDoc = await getUserDoc(chatId);
     const apartment = userDoc?.session?.pendingApartment;
     if (!apartment || !userDoc?.spreadsheetId) {
-      await ctx.answerCallbackQuery({ text: 'Нет активной квартиры для добавления.' });
+      await ctx.answerCallbackQuery({ text: 'No active apartment to add.' });
       return;
     }
 
-    await ctx.answerCallbackQuery({ text: 'Добавляю в таблицу…' });
+    await ctx.answerCallbackQuery({ text: 'Adding to sheet...' });
     await ctx.editMessageReplyMarkup().catch(() => {});
 
     try {
       await appendApartmentToSheet(userDoc.spreadsheetId, apartment);
       await clearPendingApartment(chatId);
-      await ctx.reply('✅ Квартира успешно добавлена в таблицу!');
+      await ctx.reply('✅ Apartment successfully added to the sheet!');
     } catch (err: any) {
-      console.error('Ошибка добавления в таблицу:', err);
+      console.error('Error adding to sheet:', err);
       await ctx.reply(
-        `❌ Не удалось добавить квартиру в таблицу.\n\n${err.message}\n\nУбедитесь, что сервисному аккаунту выданы права редактора.`
+        `❌ Failed to add the apartment to the sheet.\n\n${err.message}\n\nMake sure the service account has been granted Editor rights.`
       );
     }
   });
 
-  // Колбэк: добавить комментарий к квартире
+  // Callback: add comment to apartment
   bot.callbackQuery(CB.NOTE, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
@@ -222,79 +222,78 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     const userDoc = await getUserDoc(chatId);
     const apartment = userDoc?.session?.pendingApartment;
     if (!apartment) {
-      await ctx.answerCallbackQuery({ text: 'Нет активной квартиры.' });
+      await ctx.answerCallbackQuery({ text: 'No active apartment.' });
       return;
     }
 
     await setUserSession(chatId, { state: 'AWAITING_NOTE', pendingApartment: apartment });
     await ctx.answerCallbackQuery();
-    await ctx.reply('📝 Пришлите текст комментария, который нужно сохранить вместе с квартирой.');
+    await ctx.reply('📝 Please send the comment text that you want to save along with the apartment.');
   });
 
-  // Колбэк: отмена
+  // Callback: cancel
   bot.callbackQuery(CB.CANCEL, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
     await clearPendingApartment(chatId);
-    await ctx.answerCallbackQuery({ text: 'Отменено.' });
+    await ctx.answerCallbackQuery({ text: 'Cancelled.' });
     await ctx.editMessageReplyMarkup().catch(() => {});
-    await ctx.reply('❌ Добавление квартиры отменено.');
+    await ctx.reply('❌ Adding apartment cancelled.');
   });
 
-  // Колбэк: редактировать важные факты (простой текст, без LLM)
+  // Callback: edit important facts (simple text, no LLM)
   bot.callbackQuery(PROFILE_CB.EDIT_FACTS, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
     await setUserSession(chatId, { state: 'AWAITING_FACTS', pendingApartment: null });
     await ctx.answerCallbackQuery();
     await ctx.reply(
-      `✏️ Пришлите новый текст для блока «Важные факты» (до ${IMPORTANT_FACTS_MAX} символов). Он сохранится как есть.`
+      `✏️ Please send new text for the "Important Facts" block (up to ${IMPORTANT_FACTS_MAX} characters). It will be saved as is.`
     );
   });
 
-  // Колбэк: редактировать доп. инфо (простой текст, без LLM)
+  // Callback: edit add. info (simple text, no LLM)
   bot.callbackQuery(PROFILE_CB.EDIT_INFO, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
     await setUserSession(chatId, { state: 'AWAITING_INFO', pendingApartment: null });
     await ctx.answerCallbackQuery();
     await ctx.reply(
-      `✏️ Пришлите новый текст для блока «Доп. инфо» (до ${ADDITIONAL_INFO_MAX} символов). Он сохранится как есть.`
+      `✏️ Please send new text for the "Add. Info" block (up to ${ADDITIONAL_INFO_MAX} characters). It will be saved as is.`
     );
   });
 
-  // Колбэк: редактировать таблицу (простой текст)
+  // Callback: edit spreadsheet link (simple text)
   bot.callbackQuery(PROFILE_CB.EDIT_SPREADSHEET, async (ctx) => {
     const chatId = ctx.chat?.id;
     if (!chatId) return ctx.answerCallbackQuery();
     await setUserSession(chatId, { state: 'AWAITING_SPREADSHEET', pendingApartment: null });
     await ctx.answerCallbackQuery();
     await ctx.reply(
-      '📊 Пришлите новую ссылку на Google Таблицу (вида https://docs.google.com/spreadsheets/d/.../edit). Права редактора должны быть выданы сервисному аккаунту.'
+      '📊 Please send a new Google Sheet link (e.g., https://docs.google.com/spreadsheets/d/.../edit). Editor rights must be granted to the technical service account email.'
     );
   });
 
-
-  // Колбэк: сгенерировать новый профиль (полный сценарий с голосом/LLM)
+  // Callback: regenerate new profile (full flow with voice/LLM)
   bot.callbackQuery(PROFILE_CB.REGEN, async (ctx) => {
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup().catch(() => {});
     await ctx.conversation.enter(PROFILE_CONVERSATION);
   });
 
-  // Голос/аудио вне диалога профиля: подсказываем, что голос — только для профиля.
+  // Voice/audio outside conversation: explain that voice is only for profile
   bot.on(['message:voice', 'message:audio'], async (ctx) => {
     await ctx.reply(
-      '🎙 Голосовой ввод используется только при настройке профиля. Запустите /profile и нажмите «Сгенерировать новый профиль», чтобы рассказать о себе голосом.'
+      '🎙 Voice input is only used during profile setup. Run /profile and click "Regenerate profile" to tell me about yourself using voice.'
     );
   });
 
-  // Фото (скриншот объявления)
+  // Photo (screenshot of the listing)
   bot.on('message:photo', async (ctx) => {
     const chatId = ctx.chat.id;
     const userDoc = await getUserDoc(chatId);
     if (!requireProfile(userDoc)) {
-      await ctx.reply('Сначала настройте профиль командой /profile.');
+      await ctx.reply('Please set up your profile first with /profile.');
       return;
     }
 
@@ -302,30 +301,30 @@ export function registerHandlers(bot: Bot<MyContext>): void {
       const photos = ctx.message.photo;
       const largest = photos[photos.length - 1];
       const imageBuffer = await downloadTelegramFile(ctx.api, largest.file_id);
-      // Распознавание через Gemini может выйти за таймаут вебхука — уводим в фон.
+      // Gemini recognition can exceed webhook timeout — send to background.
       runInBackground('listing-from-photo', () =>
         processListing(ctx, chatId, userDoc, { imageBuffer, mimeType: 'image/jpeg' })
       );
     } catch (err: any) {
-      console.error('Ошибка обработки фото:', err);
-      await ctx.reply('❌ Не удалось обработать изображение. Попробуйте ещё раз.');
+      console.error('Error processing photo:', err);
+      await ctx.reply('❌ Failed to process the image. Please try again.');
     }
   });
 
-  // Текстовые сообщения (ссылка / комментарий / скопированный текст объявления)
+  // Text messages (link / comment / copied listing text)
   bot.on('message:text', async (ctx) => {
     const chatId = ctx.chat.id;
     const text = ctx.message.text.trim();
 
-    // Игнорируем неизвестные команды здесь (известные перехвачены выше)
+    // Ignore unknown commands here (known ones are intercepted above)
     if (text.startsWith('/')) {
-      await ctx.reply('Неизвестная команда. Наберите /help для списка команд.');
+      await ctx.reply('Unknown command. Type /help for a list of commands.');
       return;
     }
 
     const userDoc = await getUserDoc(chatId);
 
-    // Прямое редактирование полей профиля (простой текст, без LLM).
+    // Direct editing of profile fields (simple text, no LLM).
     const state = userDoc?.session?.state;
     if (userDoc?.profile && (state === 'AWAITING_FACTS' || state === 'AWAITING_INFO' || state === 'AWAITING_SPREADSHEET')) {
       const profile = { ...userDoc.profile };
@@ -333,20 +332,20 @@ export function registerHandlers(bot: Bot<MyContext>): void {
       if (state === 'AWAITING_FACTS') {
         profile.importantFacts = clampText(text, IMPORTANT_FACTS_MAX);
         await saveUserProfile(chatId, { chatId, profile });
-        replyMsg = `✅ Профиль обновлён.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`;
+        replyMsg = `✅ Profile updated.\n\n⭐ Important Facts: ${profile.importantFacts || '—'}\n\nℹ️ Add. Info: ${profile.additionalInfo || '—'}\n\n📊 Sheet: ${userDoc.spreadsheetId ? 'Linked' : 'Not linked'}`;
       } else if (state === 'AWAITING_INFO') {
         profile.additionalInfo = clampText(text, ADDITIONAL_INFO_MAX);
         await saveUserProfile(chatId, { chatId, profile });
-        replyMsg = `✅ Профиль обновлён.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`;
+        replyMsg = `✅ Profile updated.\n\n⭐ Important Facts: ${profile.importantFacts || '—'}\n\nℹ️ Add. Info: ${profile.additionalInfo || '—'}\n\n📊 Sheet: ${userDoc.spreadsheetId ? 'Linked' : 'Not linked'}`;
       } else if (state === 'AWAITING_SPREADSHEET') {
         const { extractSpreadsheetId } = await import('../utils.js');
         const id = extractSpreadsheetId(text);
         if (!id) {
-           await ctx.reply('❌ Не удалось распознать ссылку на Google Таблицу. Пришлите ссылку вида `https://docs.google.com/spreadsheets/d/.../edit`.', { parse_mode: 'Markdown' });
+           await ctx.reply('❌ Failed to recognize the Google Sheet link. Please send a link like `https://docs.google.com/spreadsheets/d/.../edit`.', { parse_mode: 'Markdown' });
            return;
         }
         await saveUserProfile(chatId, { chatId, spreadsheetId: id });
-        replyMsg = `✅ Таблица обновлена.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: Привязана`;
+        replyMsg = `✅ Spreadsheet updated.\n\n⭐ Important Facts: ${profile.importantFacts || '—'}\n\nℹ️ Add. Info: ${profile.additionalInfo || '—'}\n\n📊 Sheet: Linked`;
       }
       await setUserSession(chatId, { state: 'IDLE', pendingApartment: null });
       await ctx.reply(
@@ -357,23 +356,23 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     }
 
     if (!requireProfile(userDoc)) {
-      await ctx.reply('Сначала настройте профиль командой /profile.');
+      await ctx.reply('Please set up your profile first with /profile.');
       return;
     }
 
-    // 1. Ожидаем комментарий к ранее распознанной квартире
+    // 1. Awaiting comment for previously recognized apartment
     if (userDoc.session?.state === 'AWAITING_NOTE' && userDoc.session.pendingApartment) {
       const apartment = { ...userDoc.session.pendingApartment, notes: text };
       await setPendingApartment(chatId, apartment);
       await ctx.reply(formatApartmentCard(apartment), { parse_mode: 'Markdown' });
-      await ctx.reply('Комментарий сохранён. Добавить квартиру в таблицу?', {
+      await ctx.reply('Comment saved. Add apartment to spreadsheet?', {
         reply_markup: apartmentConfirmKeyboard(),
       });
       return;
     }
 
-    // 2. Сообщение содержит ссылку на idealista.
-    // Скрапинг страницы идёт в фоне (см. runInBackground) — иначе вебхук отвалится.
+    // 2. Message contains an idealista link.
+    // Page scraping runs in background (see runInBackground) — otherwise the webhook times out.
     const url = findIdealistaUrl(text);
     if (url) {
       runInBackground('listing-from-url', () =>
@@ -382,7 +381,7 @@ export function registerHandlers(bot: Bot<MyContext>): void {
       return;
     }
 
-    // 3. Достаточно длинный текст — считаем его скопированным объявлением
+    // 3. Sufficiently long text — assume it is copied listing text
     if (text.length > 80) {
       runInBackground('listing-from-text', () =>
         processListing(ctx, chatId, userDoc, { text })
@@ -390,9 +389,9 @@ export function registerHandlers(bot: Bot<MyContext>): void {
       return;
     }
 
-    // 4. Иначе — подсказка
+    // 4. Otherwise — general hint
     await ctx.reply(
-      'Пришлите ссылку на объявление idealista, скриншот или скопированный текст объявления. /help — помощь.'
+      'Please send a link to an idealista listing, a screenshot, or copied text of the listing. /help — Help.'
     );
   });
 }
