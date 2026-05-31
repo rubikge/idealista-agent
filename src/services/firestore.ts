@@ -37,7 +37,7 @@ export async function saveUserProfile(
   chatId: number,
   data: Partial<UserDoc>
 ): Promise<void> {
-  const clean = sanitizeForFirestore(data);
+  const clean = sanitizeForFirestore(data) as any;
   await db.collection(USERS_COLLECTION).doc(String(chatId)).set(clean, { merge: true });
 }
 

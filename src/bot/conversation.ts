@@ -40,6 +40,7 @@ async function askSpreadsheet(
   while (true) {
     const next = await conversation.waitFor('message:text');
     const text = next.message.text?.trim() || '';
+    console.log(`[askSpreadsheet] Получено сообщение: ${text.substring(0, 50)}...`);
 
     if (text === '/cancel') {
       await ctx.reply('❌ Настройка отменена. Вернуться к ней можно командой /profile.');
@@ -47,7 +48,12 @@ async function askSpreadsheet(
     }
 
     const id = extractSpreadsheetId(text);
-    if (id) return id;
+    if (id) {
+      console.log(`[askSpreadsheet] Успешно извлечён ID таблицы: ${id}`);
+      return id;
+    }
+
+    console.log('[askSpreadsheet] Ссылка не распознана.');
 
     await ctx.reply(
       '❌ Не удалось распознать ссылку на Google Таблицу. Ссылка должна быть вида `https://docs.google.com/spreadsheets/d/.../edit`. Пришлите ещё раз или /cancel.',

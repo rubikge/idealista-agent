@@ -50,8 +50,17 @@ async function main(): Promise<void> {
     await bot.api.setMyCommands(COMMANDS);
     await bot.api.deleteWebhook({ drop_pending_updates: false }).catch(() => {});
     console.log('Запуск бота в режиме long polling…');
+    
+    const stopRunner = () => {
+      console.log('Останавливаем бота...');
+      bot.stop().then(() => process.exit(0));
+    };
+    process.once('SIGINT', stopRunner);
+    process.once('SIGTERM', stopRunner);
+
     await bot.start({
       onStart: (info) => console.log(`Бот @${info.username} запущен.`),
+      drop_pending_updates: true,
     });
   }
 }

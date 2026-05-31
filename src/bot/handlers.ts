@@ -159,7 +159,7 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     // Новый формат профиля — показываем карточку с кнопками управления.
     if (profile && profile.importantFacts) {
       await ctx.reply(
-        `📋 Ваш профиль\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}`,
+        `📋 Ваш профиль\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`,
         { reply_markup: profileMenuKeyboard() }
       );
       return;
@@ -263,6 +263,18 @@ export function registerHandlers(bot: Bot<MyContext>): void {
     );
   });
 
+  // Колбэк: редактировать таблицу (простой текст)
+  bot.callbackQuery(PROFILE_CB.EDIT_SPREADSHEET, async (ctx) => {
+    const chatId = ctx.chat?.id;
+    if (!chatId) return ctx.answerCallbackQuery();
+    await setUserSession(chatId, { state: 'AWAITING_SPREADSHEET', pendingApartment: null });
+    await ctx.answerCallbackQuery();
+    await ctx.reply(
+      '📊 Пришлите новую ссылку на Google Таблицу (вида https://docs.google.com/spreadsheets/d/.../edit). Права редактора должны быть выданы сервисному аккаунту.'
+    );
+  });
+
+
   // Колбэк: сгенерировать новый профиль (полный сценарий с голосом/LLM)
   bot.callbackQuery(PROFILE_CB.REGEN, async (ctx) => {
     await ctx.answerCallbackQuery();
@@ -315,17 +327,30 @@ export function registerHandlers(bot: Bot<MyContext>): void {
 
     // Прямое редактирование полей профиля (простой текст, без LLM).
     const state = userDoc?.session?.state;
-    if (userDoc?.profile && (state === 'AWAITING_FACTS' || state === 'AWAITING_INFO')) {
+    if (userDoc?.profile && (state === 'AWAITING_FACTS' || state === 'AWAITING_INFO' || state === 'AWAITING_SPREADSHEET')) {
       const profile = { ...userDoc.profile };
+      let replyMsg = '';
       if (state === 'AWAITING_FACTS') {
         profile.importantFacts = clampText(text, IMPORTANT_FACTS_MAX);
-      } else {
+        await saveUserProfile(chatId, { chatId, profile });
+        replyMsg = `✅ Профиль обновлён.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`;
+      } else if (state === 'AWAITING_INFO') {
         profile.additionalInfo = clampText(text, ADDITIONAL_INFO_MAX);
+        await saveUserProfile(chatId, { chatId, profile });
+        replyMsg = `✅ Профиль обновлён.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: ${userDoc.spreadsheetId ? 'Привязана' : 'Не привязана'}`;
+      } else if (state === 'AWAITING_SPREADSHEET') {
+        const { extractSpreadsheetId } = await import('../utils.js');
+        const id = extractSpreadsheetId(text);
+        if (!id) {
+           await ctx.reply('❌ Не удалось распознать ссылку на Google Таблицу. Пришлите ссылку вида `https://docs.google.com/spreadsheets/d/.../edit`.', { parse_mode: 'Markdown' });
+           return;
+        }
+        await saveUserProfile(chatId, { chatId, spreadsheetId: id });
+        replyMsg = `✅ Таблица обновлена.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}\n\n📊 Таблица: Привязана`;
       }
-      await saveUserProfile(chatId, { chatId, profile });
       await setUserSession(chatId, { state: 'IDLE', pendingApartment: null });
       await ctx.reply(
-        `✅ Профиль обновлён.\n\n⭐ Важные факты: ${profile.importantFacts || '—'}\n\nℹ️ Доп. инфо: ${profile.additionalInfo || '—'}`,
+        replyMsg,
         { reply_markup: profileMenuKeyboard() }
       );
       return;

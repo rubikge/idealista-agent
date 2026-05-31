@@ -27,7 +27,8 @@ export type ConversationState =
   | 'IDLE'
   | 'AWAITING_NOTE'
   | 'AWAITING_FACTS'
-  | 'AWAITING_INFO';
+  | 'AWAITING_INFO'
+  | 'AWAITING_SPREADSHEET';
 
 export interface UserSession {
   state: ConversationState;

@@ -1,4 +1,4 @@
-import { Bot } from 'grammy';
+import { Bot, session } from 'grammy';
 import { conversations, createConversation } from '@grammyjs/conversations';
 import { MyContext } from '../types.js';
 import { config } from '../config.js';
@@ -13,12 +13,16 @@ import { registerHandlers } from './handlers.js';
 export function createBot(): Bot<MyContext> {
   const bot = new Bot<MyContext>(config.telegramBotToken);
 
-  // Плагин conversations с персистентным хранилищем в Firestore
+  // Плагин session обязателен для работы conversations
   bot.use(
-    conversations({
+    session({
+      initial: () => ({}),
       storage: conversationStorage,
     })
   );
+
+  // Плагин conversations
+  bot.use(conversations());
 
   // Регистрируем диалог настройки профиля под идентификатором 'setupProfile'
   bot.use(createConversation(setupProfileConversation, 'setupProfile'));
